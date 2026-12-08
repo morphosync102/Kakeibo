@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digestUtilities, TEST_PROXY_KEY, withKey } from './helpers/gas-proxy-key.mjs';
+import { digestUtilities, TEST_PROXY_KEY } from './helpers/gas-proxy-key.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
