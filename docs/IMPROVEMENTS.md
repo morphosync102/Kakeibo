@@ -165,7 +165,7 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
 - GASデプロイ: **必要**。
 
 #### 4-5. 書き込みに LockService がない ✅ 対応済み (2026-11-07)
-- 対応 (2026-11-07): doPost の全書き込み action、`processFixedCostsForSource`、メール取込の重複判定+追加を `runWithScriptLock`(`tryLock(20000)`、try/finally で flush → release)で囲む。取得できなければ doPost は `{error:'Busy'}`、メール取込はログを残してスキップ(次回トリガーが `newer_than:5d` で再取込)。固定費トリガーは `tryLock(120000)` で長めに待ち、取れなければ当日分は翌日以降も補完されない旨を警告ログに出す(6-1 の取りこぼし対策は別途)。
+- 対応 (2026-11-07): doPost の全書き込み action、`processFixedCostsForSource`、メール取込の重複判定+追加を `runWithScriptLock`(`tryLock(20000)`、try/finally で flush → release)で囲む。取得できなければ doPost は `{error:'Busy'}`、メール取込はログを残してスキップ(次回トリガーが `newer_than:5d` で再取込)。固定費トリガーは `tryLock(120000)` で長めに待ち、取れなければ警告ログを出す(2026-12-09 の 6-1 対応で同月の次回実行が補完)。
 - 症状: 「全件読む → i+1 行目に書く」の間に別の削除が入ると隣の行を書き換える。取込の多重実行で二重登録。
 - 方針: 書き込み処理全体を `LockService.getScriptLock()` で囲み、ロック内で再読込・照合。
 - GASデプロイ: **必要**。
@@ -231,6 +231,7 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
 
 - 6-1. 固定費が 29〜31 日指定だとその日がない月に登録されない。トリガー失敗日も取りこぼす
   (`min(day, 月末) <= today` + 既存 uniqueId で重複防止)。GASデプロイ必要。
+  ✅ 対応済み (2026-12-09): `min(day, 月末) <= 今日` の未登録分を登録日付で追加(同月内の補完)、IDは `Import_Log` にも記録して削除行を再登録しない。初回は当日のみ(開始点マーカー)。
 - 6-2. 取得データを正規化していない。手編集の `"1,200"` や空日付で合計が文字列連結・`undefined月`・
   ExpenseSearch の TypeError で画面が落ちる(`fetchExpenses` で Number/String 化と不正行除外)。
 - 6-3. 詳細モーダルの配色が画面テーマではなく OS のダークモードに従う(`isDarkMode` を渡す)。

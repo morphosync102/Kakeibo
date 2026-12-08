@@ -54,8 +54,10 @@ function createSheet(name, rows, events) {
     getDataRange: () => { events.push(`read:${name}`); return { getValues: () => rows.map(row => [...row]) }; },
     getLastRow: () => rows.length,
     getMaxColumns: () => 26,
+    getMaxRows: () => 1000,
     insertColumnsAfter: () => {},
     getRange: (row, column, numRows = 1, numColumns = 1) => ({
+      setNumberFormat: () => {},
       getValues: () => rows.slice(row - 1, row - 1 + numRows)
         .map(r => Array.from({ length: numColumns }, (_, i) => (r[column - 1 + i] === undefined ? '' : r[column - 1 + i]))),
       setValue: (value) => { events.push(`write:${name}`); rows[row - 1][column - 1] = value; },
@@ -108,7 +110,10 @@ function loadGas({ sheets = allSheets(), properties = BOTH } = {}) {
     GmailApp: {},
     PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => props[key] }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (name) => sheetObjects[name] || null }), flush: () => events.push('flush') },
+    SpreadsheetApp: {
+      openById: () => ({ getSheetByName: (name) => sheetObjects[name] || null, insertSheet: (name) => (sheetObjects[name] = createSheet(name, [], events)) }),
+      flush: () => events.push('flush'),
+    },
     UrlFetchApp: {},
     Utilities: {
       DigestAlgorithm: { SHA_256: 'SHA_256' },

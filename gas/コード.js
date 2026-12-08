@@ -1161,7 +1161,8 @@ function processFixedCosts() {
 }
 
 // `source` is required (no default): an unknown or missing source throws.
-function processFixedCostsForSource(source) {
+// `now` (Date) exists for tests; the trigger passes nothing.
+function processFixedCostsForSource(source, now) {
   const sheets = getTargetSheets(source);
   console.log(`--- Checking Fixed Costs for: ${source} ---`);
   // A source whose sheets do not exist yet (e.g. yuki before
@@ -1172,17 +1173,36 @@ function processFixedCostsForSource(source) {
     console.log(`Fixed costs for ${source} skipped: ${sheets.fixed} or ${sheets.data} does not exist.`);
     return;
   }
-  // Only rows whose day equals today are added, so a run that cannot get the
-  // lock is NOT retried by tomorrow's trigger: wait longer and log loudly.
+  // A run that cannot get the lock is caught up by a later run of the same
+  // month (addDueFixedCosts adds every due row not added yet).
   runWithScriptLock(
-    () => addDueFixedCosts(source),
-    () => console.warn(`Fixed costs for ${source} were NOT added today: lock busy for ${FIXED_COST_LOCK_WAIT_MS / 1000}s. Tomorrow's trigger does not catch up (not retried); run processFixedCosts() again today or add them manually.`),
+    () => addDueFixedCosts(source, now),
+    () => console.warn(`Fixed costs for ${source} were NOT added in this run: lock busy for ${FIXED_COST_LOCK_WAIT_MS / 1000}s. The next run this month catches up (rows due on the last days of a month are lost if the month ends first).`),
     FIXED_COST_LOCK_WAIT_MS
   );
 }
 
-// Must be called while holding the script lock (duplicate check + append)
-function addDueFixedCosts(source) {
+// The day of `month` (Date of any day in it) a fixed cost with `day` falls on:
+// min(day, last day of the month), so 29-31 still happen in short months.
+// null for a day that is not an integer 1-31.
+function getFixedCostDueDay(day, month) {
+  const value = Number(day);
+  if (!Number.isInteger(value) || value < 1 || value > 31) return null;
+  const lastDay = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  return Math.min(value, lastDay);
+}
+
+// Import_Log id marking when catch-up started for a source (IMPROVEMENTS 6-1):
+// days of the month before it are never caught up, so a fixed-cost row the user
+// deleted before Import_Log recorded fixed costs is not added again.
+const FIXED_CATCHUP_MARKER_PREFIX = 'fixed_catchup_since_';
+
+// Must be called while holding the script lock (duplicate check + append).
+// Adds, dated on its due day, every fixed cost of the current month whose due
+// day (getFixedCostDueDay) is today or earlier and whose uniqueId is neither in
+// the Data sheet nor in Import_Log, so a day the trigger missed is caught up
+// and a row the user deleted is not added again.
+function addDueFixedCosts(source, now) {
   const sheets = getTargetSheets(source);
   const ss = SpreadsheetApp.openById(SHEET_ID);
 
@@ -1191,41 +1211,66 @@ function addDueFixedCosts(source) {
 
   if (!fixedSheet || !dataSheet) return;
 
-  const today = new Date();
+  const today = now && typeof now.getTime === 'function' ? now : new Date();
+  // Apps Script runs in the script's time zone, so the Date getters agree with
+  // Utilities.formatDate(today, Session.getScriptTimeZone(), ...) used before
   const currentDay = today.getDate();
-  const currentMonthStr = Utilities.formatDate(today, Session.getScriptTimeZone(), "yyyy/MM");
+  const currentMonthStr = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, '0')}`;
+  const todayKey = `${currentMonthStr.replace('/', '')}${String(currentDay).padStart(2, '0')}`;
 
   const fixedData = fixedSheet.getDataRange().getValues();
   if (fixedData.length > 0) fixedData.shift();
 
   const existingIds = getExistingMessageIds(dataSheet);
+  const log = readImportLog(source);
+
+  // First run with catch-up: only today is due (as before); later runs catch
+  // up from the marker's day (same month) or from the 1st.
+  let firstDay = 1;
+  let marker = null;
+  log.ids.forEach(id => {
+    if (id.indexOf(FIXED_CATCHUP_MARKER_PREFIX) === 0) {
+      const since = id.slice(FIXED_CATCHUP_MARKER_PREFIX.length);
+      if (!marker || since > marker) marker = since;
+    }
+  });
+  if (!marker) {
+    recordImportedIds(log, source, [FIXED_CATCHUP_MARKER_PREFIX + todayKey]);
+    firstDay = currentDay;
+  } else if (marker.slice(0, 6) === todayKey.slice(0, 6)) {
+    firstDay = Number(marker.slice(6, 8)) || 1;
+  }
+
   const newRows = [];
+  const seenIds = [];
 
   fixedData.forEach(row => {
     // 0:Type, 1:Name, 2:Amount, 3:Day, 4:Category
-    const scheduledDay = row[3];
+    const dueDay = getFixedCostDueDay(row[3], today);
+    if (dueDay === null || dueDay > currentDay || dueDay < firstDay) return;
 
-    if (Number(scheduledDay) === currentDay) {
-       // Format kept as before (existing rows rely on it); source is always explicit
-       const uniqueId = `fixed_${currentMonthStr.replace('/', '')}_${row[1]}_${source}`;
+    // Format kept as before (existing rows rely on it); source is always explicit
+    const uniqueId = `fixed_${currentMonthStr.replace('/', '')}_${row[1]}_${source}`;
+    seenIds.push(uniqueId);
+    if (existingIds.has(uniqueId) || log.ids.has(uniqueId)) return;
+    if (newRows.some(r => r[4] === uniqueId)) return; // two fixed costs with one name: once, as before
 
-       if (!existingIds.has(uniqueId)) {
-         console.log(`Adding: ${row[1]}`);
-         const dateStr = Utilities.formatDate(today, Session.getScriptTimeZone(), "yyyy/MM/dd");
-
-         newRows.push([
-           dateStr,
-           row[1], // Name
-           row[2], // Amount
-           row[4], // Category
-           uniqueId,
-           new Date(),
-           row[0], // Type
-           newRowId()
-         ]);
-       }
-    }
+    console.log(`Adding: ${row[1]}`);
+    const dateStr = `${currentMonthStr}/${String(dueDay).padStart(2, '0')}`;
+    newRows.push([
+      dateStr,
+      row[1], // Name
+      row[2], // Amount
+      row[4], // Category
+      uniqueId,
+      new Date(),
+      row[0], // Type
+      newRowId()
+    ]);
   });
+
+  // Added and already present ids alike: a row the user deletes stays deleted
+  recordImportedIds(log, source, seenIds);
 
   if (newRows.length > 0) {
     ensureRowIdColumn(dataSheet);

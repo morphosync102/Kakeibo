@@ -211,14 +211,15 @@ test('the lock is released even when the write throws', () => {
   assert.equal(events.filter(e => e === 'lock:released').length, 1);
 });
 
-test('processFixedCosts waits longer for the lock (trigger run) and logs that a skipped day is not retried', () => {
+test('processFixedCosts waits longer for the lock (trigger run) and logs that a later run catches up', () => {
   const today = new Date();
   const fixed = [[...FIXED_HEADER], ['Expense', 'Daily', 100, today.getDate(), '固定費']];
   const busy = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixed }, lockAvailable: false });
   busy.gas.processFixedCostsForSource('main'); // the source whose sheets exist (a missing one is skipped before the lock)
   assert.ok(busy.events.includes('lock:wait:120000'));
   const warning = busy.events.find(e => e.startsWith('warn:'));
-  assert.match(warning, /not retried/);
+  assert.match(warning, /NOT added in this run/);
+  assert.match(warning, /catches up/);
 
   const web = loadGas({ sheets: { Data: dataRows() } });
   post(web.gas, { action: 'addTransaction', date: '2026/07/05', merchant: 'X', amount: 100, category: '食費' });
@@ -636,4 +637,66 @@ test('a mail with several transactions imports all of them once; re-running adds
   gas.extractRakutenEmails();
   assert.deepEqual(sheets.Data.rows.slice(1).map(r => [r[1], r[2], r[3], r[4]]), [['SYNTH A', 100, '未分類', 'multi'], ['SYNTH B', 200, 'カフェ', 'multi']]);
   assert.equal(sheets.Import_Log.rows.length, 2, 'one log row per mail');
+});
+
+// ---------------------------------------------------------------- 6-1 / 7-5 fixed costs
+
+const fixedFor = (...entries) => [[...FIXED_HEADER], ...entries.map(([name, day, type = 'Expense']) => [type, name, 1000, day, '固定費'])];
+const addedRows = (sheets) => sheets.Data.rows.slice(1).map(r => [r[0], r[1], r[4]]);
+
+test('a fixed cost on day 29-31 is added on the last day of a shorter month', () => {
+  const { gas, sheets } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Rent', 31], ['Club', 29]) } });
+  gas.processFixedCostsForSource('main', new Date(2026, 1, 27)); // 2026-02 has 28 days
+  assert.equal(sheets.Data.rows.length, 1, 'not due yet');
+  gas.processFixedCostsForSource('main', new Date(2026, 1, 28));
+  assert.deepEqual(addedRows(sheets), [
+    ['2026/02/28', 'Rent', 'fixed_202602_Rent_main'],
+    ['2026/02/28', 'Club', 'fixed_202602_Club_main'],
+  ]);
+  gas.processFixedCostsForSource('main', new Date(2026, 1, 28));
+  assert.equal(sheets.Data.rows.length, 3, 'a second run the same day adds nothing');
+});
+
+test('days the trigger missed are caught up later in the month, dated on their due day; never before the catch-up start', () => {
+  const { gas, sheets } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Early', 3], ['Phone', 7], ['Gym', 10], ['Later', 20]) } });
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 5)); // first run: only today, starts catch-up
+  assert.equal(sheets.Data.rows.length, 1, 'day 3 (before the first run) is not added');
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 12)); // runs on 7..11 were missed
+  assert.deepEqual(addedRows(sheets), [
+    ['2026/07/07', 'Phone', 'fixed_202607_Phone_main'],
+    ['2026/07/10', 'Gym', 'fixed_202607_Gym_main'],
+  ]);
+  gas.processFixedCostsForSource('main', new Date(2026, 7, 4)); // next month: from the 1st
+  assert.deepEqual(addedRows(sheets).slice(2), [['2026/08/03', 'Early', 'fixed_202608_Early_main']]);
+});
+
+test('a fixed-cost row the user deleted is not added again by the catch-up', () => {
+  const { gas, sheets } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Rent', 10]) } });
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 10));
+  assert.equal(sheets.Data.rows.length, 2);
+  sheets.Data.rows.splice(1, 1);
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 11));
+  assert.equal(sheets.Data.rows.length, 1);
+  assert.ok(sheets.Import_Log.rows.some(r => r[0] === 'main' && r[1] === 'fixed_202607_Rent_main'));
+});
+
+test('a row added before Import_Log existed is recorded, not duplicated, and invalid days are ignored', () => {
+  const data = [[...DATA_HEADER], ['2026/07/10', 'Rent', 1000, '固定費', 'fixed_202607_Rent_main', 'ts', 'Expense']];
+  const { gas, sheets } = loadGas({ sheets: { Data: data, Fixed: fixedFor(['Rent', 10], ['Zero', 0], ['Text', 'abc'], ['Big', 32]) } });
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 10));
+  assert.equal(sheets.Data.rows.length, 2);
+  assert.ok(sheets.Import_Log.rows.some(r => r[1] === 'fixed_202607_Rent_main'));
+});
+
+test('fixed costs of one source never touch another source (Import_Log is per source)', () => {
+  const { gas, sheets } = loadGas({
+    sheets: {
+      Data: [[...DATA_HEADER]], Fixed: fixedFor(['Rent', 10]),
+      Yahoo_Data: [[...DATA_HEADER]], Yahoo_Fixed: fixedFor(['Rent', 10]),
+    },
+  });
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 10));
+  gas.processFixedCostsForSource('yahoo', new Date(2026, 6, 10));
+  assert.deepEqual(addedRows(sheets), [['2026/07/10', 'Rent', 'fixed_202607_Rent_main']]);
+  assert.deepEqual(sheets.Yahoo_Data.rows.slice(1).map(r => r[4]), ['fixed_202607_Rent_yahoo']);
 });
