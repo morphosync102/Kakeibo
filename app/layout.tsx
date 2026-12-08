@@ -17,8 +17,8 @@ const geistMono = Geist_Mono({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  // Draw under the notch / home indicator; screens pad with env(safe-area-inset-*) (6-6)
+  viewportFit: "cover",
   themeColor: "#ffffff",
 };
 

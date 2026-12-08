@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import BottomNav from '@/components/BottomNav';
 import SourceSwitcher from '@/components/SourceSwitcher';
 import ExpenseDetailModal from './ExpenseDetailModal';
+import { swipeMonthDelta, type Point } from '@/lib/gestures';
 import ExpenseSearch from './ExpenseSearch';
 import { Expense } from '@/lib/api';
 import { getSource, type SourceId } from '@/lib/sources';
@@ -37,7 +38,7 @@ export default function CalendarView({ source }: CalendarViewProps) {
     const { theme } = getSource(source);
     const isDarkMode = theme.dark;
     const accent = ACCENT_CLASSES[theme.accent];
-    const { expenses, loading, error, refresh, removeLocal, updateLocal } = useExpenses(source);
+    const { expenses, loading, error, refresh, removeLocal, updateLocal, updateMerchantLocal } = useExpenses(source);
     const [currentDate, setCurrentDate] = useState(new Date());
     const [direction, setDirection] = useState(0);
     const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
@@ -109,33 +110,23 @@ export default function CalendarView({ source }: CalendarViewProps) {
         setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1));
     };
 
-    // Swipe Logic
-    const [touchStart, setTouchStart] = useState<number | null>(null);
-    const [touchEnd, setTouchEnd] = useState<number | null>(null);
-
-    const minSwipeDistance = 50;
+    // Swipe Logic: only a clearly horizontal gesture changes the month (6-9)
+    const [touchStart, setTouchStart] = useState<Point | null>(null);
+    const [touchEnd, setTouchEnd] = useState<Point | null>(null);
 
     const onTouchStart = (e: React.TouchEvent) => {
         setTouchEnd(null);
-        setTouchStart(e.targetTouches[0].clientX);
+        setTouchStart({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY });
     };
 
     const onTouchMove = (e: React.TouchEvent) => {
-        setTouchEnd(e.targetTouches[0].clientX);
+        setTouchEnd({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY });
     };
 
     const onTouchEnd = () => {
-        if (touchStart === null || touchEnd === null) return;
-        const distance = touchStart - touchEnd;
-        const isLeftSwipe = distance > minSwipeDistance;
-        const isRightSwipe = distance < -minSwipeDistance;
-
-        if (isLeftSwipe) {
-            nextMonth();
-        }
-        if (isRightSwipe) {
-            prevMonth();
-        }
+        const delta = swipeMonthDelta(touchStart, touchEnd);
+        if (delta === 1) nextMonth();
+        if (delta === -1) prevMonth();
     };
 
     const variants = {
@@ -351,6 +342,8 @@ export default function CalendarView({ source }: CalendarViewProps) {
                 onUpdate={refresh}
                 onLocalRemove={removeLocal}
                 onLocalUpdate={updateLocal}
+                onLocalMerchantUpdate={updateMerchantLocal}
+                isDarkMode={isDarkMode}
             />
 
             <BottomNav />

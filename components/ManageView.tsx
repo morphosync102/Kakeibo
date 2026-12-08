@@ -112,9 +112,9 @@ export default function ManageView({ source }: ManageViewProps) {
     const headerBg = isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-b';
 
     return (
-        <main className={clsx("min-h-screen pb-24 transition-colors", bgColor)} >
+        <main className={clsx("min-h-screen pb-[calc(7rem+env(safe-area-inset-bottom))] transition-colors", bgColor)} >
             {/* Header */}
-            < header className={clsx("px-6 py-4 sticky top-0 z-10 shadow-sm safe-area-top flex justify-between items-center", headerBg)} >
+            < header className={clsx("px-6 pb-4 sticky top-0 z-10 shadow-sm safe-area-top flex justify-between items-center", headerBg)} >
                 <h1 className={clsx("text-xl font-bold", textColor)}>
                     {sourceInfo.manageTitle}
                 </h1>

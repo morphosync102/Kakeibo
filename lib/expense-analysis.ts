@@ -172,6 +172,24 @@ export function categoryExpensesByYear(expenses: Expense[]) {
     return { years, rows, yearTotals };
 }
 
+// The rows of a dashboard category: expenses only, like the chart they come
+// from (an income category with the same name, e.g. その他, is not mixed in)
+export function expensesInCategory(expenses: Expense[], category: string): Expense[] {
+    return expenses.filter(item => item.type !== 'Income' && (item.category || '未分類') === category);
+}
+
+// Optimistic merchant-wide category change: every row with this merchant
+// (the GAS updateCategory rewrites them all). Same array when nothing changes.
+export function applyMerchantCategory(expenses: Expense[], merchant: string, category: string): Expense[] {
+    let changed = false;
+    const next = expenses.map(item => {
+        if (item.merchant !== merchant || item.category === category) return item;
+        changed = true;
+        return { ...item, category };
+    });
+    return changed ? next : expenses;
+}
+
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 export const expenseCategories = (expenses: Expense[]) => [...new Set(expenses
     .filter(item => item.type !== 'Income').map(item => item.category || '未分類'))].sort();

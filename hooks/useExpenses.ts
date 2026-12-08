@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { fetchExpenses, Expense } from '@/lib/api';
-import { normalizeExpenses } from '@/lib/expense-analysis';
+import { applyMerchantCategory, normalizeExpenses } from '@/lib/expense-analysis';
 import { isSameExpense } from '@/lib/expense-identity';
 import { fetchDiscardAction, getPendingWrites, getSettledWrites, shouldApplyFetch, subscribePendingWrites } from '@/lib/write-queue';
 import type { SourceId } from '@/lib/sources';
@@ -141,6 +141,16 @@ export function useExpenses(source: SourceId) {
         });
     }, [cacheKey]);
 
+    // Merchant-wide category change (updateCategory): every row of the merchant
+    const updateMerchantLocal = useCallback((merchant: string, category: string) => {
+        mutationVersion.current += 1;
+        setExpensesState(previous => {
+            const next = applyMerchantCategory(previous, merchant, category);
+            if (next !== previous) localStorage.setItem(cacheKey, JSON.stringify(next));
+            return next;
+        });
+    }, [cacheKey]);
+
     // Auto-fetch in background if cache exists, or fetch immediately if empty.
     // Startup reads may use the proxy's server cache (no write to reflect).
     useEffect(() => {
@@ -156,5 +166,5 @@ export function useExpenses(source: SourceId) {
         }
     }, [runLoad, load, cacheKey]);
 
-    return { expenses, loading, error, refresh, removeLocal, updateLocal };
+    return { expenses, loading, error, refresh, removeLocal, updateLocal, updateMerchantLocal };
 }

@@ -12,6 +12,7 @@ import SourceSwitcher from '@/components/SourceSwitcher';
 import ExpenseDetailModal from './ExpenseDetailModal';
 import { Expense } from '@/lib/api';
 import { EXPENSE_CATEGORIES as CATEGORIES } from '@/lib/categories';
+import { expensesInCategory } from '@/lib/expense-analysis';
 import { getSource, type SourceId } from '@/lib/sources';
 import { ACCENT_CLASSES, pickMode } from '@/lib/theme';
 
@@ -26,7 +27,7 @@ export default function Dashboard({ source }: DashboardProps) {
     const sourceInfo = getSource(source);
     const isDarkMode = sourceInfo.theme.dark;
     const accent = ACCENT_CLASSES[sourceInfo.theme.accent];
-    const { expenses, loading, error, refresh, removeLocal, updateLocal } = useExpenses(source);
+    const { expenses, loading, error, refresh, removeLocal, updateLocal, updateMerchantLocal } = useExpenses(source);
     const currentMonth = format(new Date(), 'yyyy/MM');
     const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
     const [selectedCategoryState, setSelectedCategoryState] = useState<{ month: string; category: string | null }>(() => ({
@@ -116,11 +117,9 @@ export default function Dashboard({ source }: DashboardProps) {
 
     // Filtered List Data
     const filteredViewData = useMemo(() => {
-        let data = currentViewData;
-        if (selectedCategory) {
-            data = data.filter(item => (item.category || '未分類') === selectedCategory);
-        }
-        return data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        // A category comes from the expense chart: income rows are not mixed in (6-5)
+        const data = selectedCategory ? expensesInCategory(currentViewData, selectedCategory) : [...currentViewData];
+        return data.sort((a, b) => b.date.localeCompare(a.date));
     }, [currentViewData, selectedCategory]);
 
     // Surface fetch failures without wiping the cached list
@@ -168,9 +167,9 @@ export default function Dashboard({ source }: DashboardProps) {
     }, [availableMonths]);
 
     return (
-        <main className={clsx("min-h-screen pb-20 transition-colors duration-300", bgColor)}>
+        <main className={clsx("min-h-screen pb-[calc(7rem+env(safe-area-inset-bottom))] transition-colors duration-300", bgColor)}>
             {/* Header */}
-            <header className={clsx("px-6 py-4 sticky top-0 z-10 flex justify-between items-center shadow-sm safe-area-top transition-colors", headerBg)}>
+            <header className={clsx("px-6 pb-4 sticky top-0 z-10 flex justify-between items-center shadow-sm safe-area-top transition-colors", headerBg)}>
                 <h1 className={clsx("text-xl font-bold", textColor)}>
                     {sourceInfo.dashboardTitle}
                 </h1>
@@ -410,6 +409,8 @@ export default function Dashboard({ source }: DashboardProps) {
                 onUpdate={refresh}
                 onLocalRemove={removeLocal}
                 onLocalUpdate={updateLocal}
+                onLocalMerchantUpdate={updateMerchantLocal}
+                isDarkMode={isDarkMode}
             />
 
             <BottomNav />

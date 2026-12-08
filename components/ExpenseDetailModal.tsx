@@ -6,6 +6,7 @@ import { X, Trash2, Save, AlertCircle, CalendarDays, JapaneseYen } from 'lucide-
 import { Expense } from '@/lib/api';
 import { categoriesForType } from '@/lib/categories';
 import { isWriteTimeout, postWrite } from '@/lib/write-queue';
+import { describeFields, otherUnsavedFields, type EditField } from '@/lib/expense-edit';
 import type { SourceId } from '@/lib/sources';
 
 interface ExpenseDetailModalProps {
@@ -17,19 +18,23 @@ interface ExpenseDetailModalProps {
     onUpdate: () => void; // Callback to refresh data
     onLocalRemove?: (expense: Expense) => void; // Optimistic removal
     onLocalUpdate?: (expense: Expense, changes: Partial<Expense>) => void; // Optimistic update
+    onLocalMerchantUpdate?: (merchant: string, category: string) => void; // Optimistic merchant-wide category
+    isDarkMode?: boolean; // the app theme of the screen (not the OS setting)
 }
 
 function toDateInputValue(date: string) {
     return date.replace(/\//g, '-').slice(0, 10);
 }
 
-export default function ExpenseDetailModal({ isOpen, onClose, expense, source, onUpdate, onLocalRemove, onLocalUpdate }: ExpenseDetailModalProps) {
+export default function ExpenseDetailModal({ isOpen, onClose, expense, source, onUpdate, onLocalRemove, onLocalUpdate, onLocalMerchantUpdate, isDarkMode = false }: ExpenseDetailModalProps) {
     const [selectedCategory, setSelectedCategory] = useState(expense?.category || '');
     const [selectedDate, setSelectedDate] = useState(expense ? toDateInputValue(expense.date) : '');
     const [selectedAmount, setSelectedAmount] = useState(expense ? String(expense.amount) : '');
     const [categoryScope, setCategoryScope] = useState<'single' | 'merchant'>('merchant');
     const [confirmingCategory, setConfirmingCategory] = useState(false);
     const [confirmingDelete, setConfirmingDelete] = useState(false);
+    // The field whose save was tapped once while other fields had unsaved edits
+    const [confirmingDiscard, setConfirmingDiscard] = useState<EditField | null>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
     const closeRef = useRef(onClose);
     useEffect(() => { closeRef.current = onClose; }, [onClose]);
@@ -79,10 +84,30 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
             setCategoryScope('merchant');
             setConfirmingCategory(false);
             setConfirmingDelete(false);
+            setConfirmingDiscard(null);
         }
     }
 
     if (!isOpen || !expense) return null;
+
+    const originalCategory = expense.category || '未分類';
+    const editState = {
+        original: { date: toDateInputValue(expense.date), amount: expense.amount, category: originalCategory },
+        date: selectedDate,
+        amount: selectedAmount,
+        category: selectedCategory,
+    };
+    // Saving one field closes the modal: other unsaved edits would be lost
+    // silently, so the first tap warns and a second tap saves this field only
+    // (IMPROVEMENTS 6-4). Editing any input clears the pending confirmation.
+    const discardBlocks = (field: EditField) => {
+        const others = otherUnsavedFields(editState, field);
+        if (others.length === 0 || confirmingDiscard === field) return false;
+        setConfirmingDiscard(field);
+        toast.warning(`${describeFields(others)}の変更がまだ保存されていません。もう一度タップすると、この項目だけを保存して他の変更は破棄します`);
+        return true;
+    };
+    const onEdit = () => setConfirmingDiscard(null);
 
     // Every edit is optimistic: apply locally and close right away, then send to
     // GAS in the background through the serial write queue (a follow-up edit of
@@ -108,6 +133,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
             toast.error('日付を入力してください');
             return;
         }
+        if (discardBlocks('date')) return;
 
         const newDate = selectedDate.replace(/-/g, '/');
         onLocalUpdate?.(expense, { date: newDate });
@@ -131,6 +157,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
             toast.error('正しい金額を入力してください');
             return;
         }
+        if (discardBlocks('amount')) return;
 
         onLocalUpdate?.(expense, { amount });
         toast.success('金額を更新しました');
@@ -149,6 +176,8 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
 
     const handleUpdateCategory = () => {
         const category = selectedCategory;
+        if (category === originalCategory) return; // nothing to save (the button is disabled too)
+        if (discardBlocks('category')) return;
 
         // Single-row change: strict-matched updateTransaction, no extra confirm needed
         if (categoryScope === 'single') {
@@ -174,7 +203,9 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
             return;
         }
 
-        onLocalUpdate?.(expense, { category });
+        // Every row of this merchant on screen, like the sheet (IMPROVEMENTS 6-8)
+        if (onLocalMerchantUpdate) onLocalMerchantUpdate(expense.merchant, category);
+        else onLocalUpdate?.(expense, { category });
         toast.success(`カテゴリを「${category}」に変更しました`);
         onClose();
 
@@ -207,7 +238,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
     };
 
     return createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className={clsx(isDarkMode && "dark", "fixed inset-0 z-[100] flex items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] bg-black/50 backdrop-blur-sm animate-in fade-in duration-200")}>
             <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="expense-detail-title" tabIndex={-1} className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain shadow-xl outline-none">
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-800 flex justify-between items-center">
@@ -234,7 +265,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
                         <input
                             type="date"
                             value={selectedDate}
-                            onChange={(e) => setSelectedDate(e.target.value)}
+                            onChange={(e) => { setSelectedDate(e.target.value); onEdit(); }}
                             className="w-full text-base p-3 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white"
                         />
                         <button
@@ -262,7 +293,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
                                 type="number"
                                 inputMode="numeric"
                                 value={selectedAmount}
-                                onChange={(e) => setSelectedAmount(e.target.value)}
+                                onChange={(e) => { setSelectedAmount(e.target.value); onEdit(); }}
                                 className="w-full text-base p-3 pl-8 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white font-bold"
                             />
                         </div>
@@ -288,7 +319,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
                         <div className="relative">
                             <select
                                 value={selectedCategory}
-                                onChange={(e) => { setSelectedCategory(e.target.value); setConfirmingCategory(false); }}
+                                onChange={(e) => { setSelectedCategory(e.target.value); setConfirmingCategory(false); onEdit(); }}
                                 className="w-full text-base p-3 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl appearance-none focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white"
                             >
                                 {categoriesForType(expense.type).map(cat => (
@@ -329,11 +360,14 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
                     <div className="space-y-3 pt-2">
                         <button
                             onClick={handleUpdateCategory}
+                            disabled={selectedCategory === originalCategory}
                             className={clsx(
                                 "w-full py-3.5 rounded-xl font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-[0.98]",
-                                confirmingCategory
-                                    ? "bg-amber-500 hover:bg-amber-600 shadow-lg shadow-amber-500/20"
-                                    : "bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-500/20"
+                                selectedCategory === originalCategory
+                                    ? "bg-blue-300 dark:bg-blue-900/60"
+                                    : confirmingCategory
+                                        ? "bg-amber-500 hover:bg-amber-600 shadow-lg shadow-amber-500/20"
+                                        : "bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-500/20"
                             )}
                         >
                             <Save size={18} />

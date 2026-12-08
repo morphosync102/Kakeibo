@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+/* dark: follows the app theme (a .dark ancestor, e.g. ExpenseDetailModal's
+   root for a dark kakeibo), not the OS setting (IMPROVEMENTS 6-3) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* iPhone notch / status bar with viewportFit: 'cover' (IMPROVEMENTS 6-6).
+   Use with pb-* (not py-*): it sets the top padding itself. */
+@utility safe-area-top {
+  padding-top: calc(1rem + env(safe-area-inset-top));
+}
+
+@utility scrollbar-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 :root {
   --background: #ffffff;
   --foreground: #171717;
