@@ -5,6 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { digestUtilities, TEST_PROXY_KEY, withKey } from './helpers/gas-proxy-key.mjs';
 
 // Source registry (design 2026-11-yuki-and-passkeys §5.1-5.3, §11 G1).
 // All values below are synthetic: no real sheet id, LINE id or transactions.
@@ -50,7 +51,7 @@ function loadGas({ sheets = {}, properties = {}, lockAvailable = true, fetch } =
   for (const [name, rows] of Object.entries(sheets)) sheetObjects[name] = createSheet(name, rows, events);
   const store = new Map();
   const pushes = [];
-  const props = { SHEET_ID: 'sheet-id', LINE_CHANNEL_ACCESS_TOKEN: 'dummy-token', ...properties };
+  const props = { SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY, LINE_CHANNEL_ACCESS_TOKEN: 'dummy-token', ...properties };
   const spreadsheet = {
     getSheetByName: (name) => sheetObjects[name] || null,
     insertSheet: (name) => {
@@ -98,6 +99,7 @@ function loadGas({ sheets = {}, properties = {}, lockAvailable = true, fetch } =
       },
     },
     Utilities: {
+      ...digestUtilities,
       getUuid: () => randomUUID(),
       formatDate: (date, _tz, format) => {
         const y = date.getFullYear();
@@ -114,8 +116,8 @@ function loadGas({ sheets = {}, properties = {}, lockAvailable = true, fetch } =
   return { gas: sandbox, events, logs, sheets: sheetObjects, store, pushes };
 }
 
-const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(payload) } }).body);
-const get = (gas, parameter = {}) => JSON.parse(gas.doGet({ parameter }).body);
+const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(withKey(payload)) } }).body);
+const get = (gas, parameter = {}) => JSON.parse(gas.doGet({ parameter: withKey(parameter) }).body);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const allSheets = () => ({

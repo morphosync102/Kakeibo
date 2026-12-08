@@ -343,9 +343,9 @@ test('an actor is trusted only after the PROXY_SECRET check: unset secret + acto
   assert.deepEqual(post(gas, { ...writeActions('yuki')[0], ...YUKI }), { error: 'Unauthorized' });
   assert.equal(snapshot(), before);
   assert.ok(!events.includes('read:Auth_Users'), 'the user table is not even consulted');
-  // Old UI (no actor) still works during the migration period; yuki never does
-  assert.equal(get(gas).length, 1);
-  assert.deepEqual(get(gas, { source: 'yuki' }), { error: 'Forbidden' });
+  // Since 2026-12-09 an unset PROXY_SECRET refuses requests without actor too
+  assert.deepEqual(get(gas), { error: 'Unauthorized' });
+  assert.deepEqual(get(gas, { source: 'yuki' }), { error: 'Unauthorized' });
 });
 
 test('an actor is trusted only with authKey (the old proxy forwards bodies but only ever adds key)', () => {

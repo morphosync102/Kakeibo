@@ -282,8 +282,8 @@ Script Properties required:
 - `LINE_DESTINATION_MAIN`
 - `LINE_DESTINATION_YAHOO`
 - `LINE_DESTINATION_YUKI` (optional until Yuki links LINE)
-- `PROXY_SECRET` (optional during migration: shared secret checked as `key`; must equal Vercel `GAS_PROXY_SECRET`;
-  required for any request carrying an actor)
+- `PROXY_SECRET` (required: shared secret checked as `key`; must equal Vercel `GAS_PROXY_SECRET`. Unset -> every
+  Web App request except the LINE webhook and `ingestEmail` is `Unauthorized`, including `?action=version`)
 - `AUTH_PROXY_SECRET` (a different value from `PROXY_SECRET`; checked as `authKey`; must equal Vercel
   `GAS_AUTH_PROXY_SECRET`; required for auth actions and any request carrying an actor; set it after the
   GAS push, old proxies never send `authKey`)

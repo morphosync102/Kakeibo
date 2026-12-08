@@ -117,15 +117,17 @@ const FIXED_COST_LOCK_WAIT_MS = 120000; // daily trigger: a skipped day is not r
 
 // --- Helper: proxy authentication (IMPROVEMENTS 4-1) ---
 // The Next.js proxy sends the shared secret as `key` (query for doGet, body for
-// doPost). Script Property PROXY_SECRET enables the check. While it is unset
-// (migration period) every request passes and a warning is logged; remove that
-// fallback once the secret is configured on both sides.
+// doPost), compared with Script Property PROXY_SECRET. Since 2026-12-09 an
+// unset PROXY_SECRET refuses every request that needs it (the migration-period
+// pass-through was removed): data reads/writes, auth actions and
+// `?action=version`. The LINE webhook and ingestEmail (INGEST_SECRET) are
+// checked before this and do not use it.
 // Returns true when the request may proceed. Never logs the key.
 function isAuthorizedRequest(key) {
   const secret = PropertiesService.getScriptProperties().getProperty('PROXY_SECRET');
   if (!secret) {
-    console.warn('PROXY_SECRET is not set: Web App requests are NOT authenticated (migration period).');
-    return true;
+    console.warn('PROXY_SECRET is not set: Web App requests are refused (set it to the value of Vercel GAS_PROXY_SECRET).');
+    return false;
   }
   if (typeof key !== 'string' || key === '') return false;
   return constantTimeEquals(key, secret);

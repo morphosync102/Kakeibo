@@ -460,24 +460,21 @@ GET・POSTとも、GASにもキャッシュにも触れる前に次の順で検�
 
 GAS Web AppはURLを知っていれば誰でも呼べるため、プロキシとGASで共有シークレットを照合します。
 
-- プロキシ: Vercel環境変数`GAS_PROXY_SECRET`があれば、GETはGASへのクエリ、POSTは本文に`key`として付与します。
+- プロキシ: Vercel環境変数`GAS_PROXY_SECRET`を、GETはGASへのクエリ、POSTは本文に`key`として付与します。
   クライアントが送った`key`は常に削除・上書きし、レスポンス・ログ・`unstable_cache`のキャッシュキーには含めません
-  (キーは送信直前にのみ付与)。未設定なら付与しません(移行期間)。
-- GAS: Script Property`PROXY_SECRET`が設定されていれば、doGetはクエリ`key`、doPostは本文`key`を
-  SHA-256ダイジェストの全バイト比較(定数時間)で照合し、不一致・欠落は`{ "error": "Unauthorized" }`を返します
-  (sourceの検証より前)。未設定なら警告ログを出して通します(移行期間)。
+  (キーは送信直前にのみ付与)。未設定ならGASを呼ばずに503を返します(2026-12-09から。`/api/auth/*`も`NotConfigured`)。
+- GAS: doGetはクエリ`key`、doPostは本文`key`をScript Property`PROXY_SECRET`とSHA-256ダイジェストの全バイト比較(定数時間)で照合し、
+  不一致・欠落は`{ "error": "Unauthorized" }`を返します(sourceの検証より前)。
+  **`PROXY_SECRET`未設定なら警告ログを出して全て`Unauthorized`**(2026-12-09に移行期間の素通しを削除。`?action=version`・認証系アクションも同じ)。
 - GASの`Unauthorized`は、プロキシのGETでは配列以外として502、POSTでは`{ error }`のままUIへ返り失敗として扱われます。
 - LINE webhook形式のPOSTはLINEから直接届くため照合対象外ですが、成功応答で無視するだけで明細の読み書きはしません。
-  時間トリガー(関数の直接実行)は影響を受けません。
+  `ingestEmail`は`PROXY_SECRET`の照合より前に分岐し、`INGEST_SECRET`だけで認証します。時間トリガー(関数の直接実行)は影響を受けません。
 
-移行手順:
+設定(移行は2026-11に完了。2026-12-09に未設定時の素通しを削除):
 
-1. GASをデプロイする(`PROXY_SECRET`未設定のため従来どおり動作)。
-2. Vercelの**Production**環境に`GAS_PROXY_SECRET`を設定し、UI/プロキシを再デプロイする(GASは未設定のため`key`を無視)。
-   値は英数字のみの暗号学的乱数にする(例: `openssl rand -hex 32`)。
-3. GASのScript Property`PROXY_SECRET`に同じ値を設定して照合を有効化する(GASの再デプロイ不要、次のリクエストから有効)。
-   直後に一覧表示と書き込みの両方を確認し、`Unauthorized`になる場合はPropertyを削除すれば即座に元へ戻せる。
-4. 動作確認後、GASの「未設定なら通す」処理を削除し、未設定時は拒否にする(後続タスク、IMPROVEMENTS 4-1)。
+- Vercelの**Production**環境の`GAS_PROXY_SECRET`、GASのScript Property`PROXY_SECRET`、GitHub Secret`GAS_PROXY_SECRET`(デプロイ確認用)に同じ値を設定する。
+  値は英数字のみの暗号学的乱数にする(例: `openssl rand -hex 32`)。どれかが欠けると一覧・書き込み(Vercel/GAS)またはデプロイ確認(GitHub)が失敗する。
+- 値を変えるときは、GASのPropertyとVercelの変数を続けて更新する(間の短時間は`Unauthorized`になる)。
 
 ### 利用者の照合(actor、GAS)
 
@@ -935,7 +932,7 @@ Next.jsのGETは`unstable_cache`の中でGAS応答を検証し、配列以外な
 - `AUTHZ_ENFORCE`: `1`で全データ要求にactorを必須にする(未設定・`1`以外は移行期間: actor無しのmain/yahooを許可)。秘密値ではない
 - `AUTH_PROXY_SECRET`: 認証系アクションとactor付き要求の`authKey`を照合する共有シークレット。`PROXY_SECRET`とは別の値にし、
   Vercelの`GAS_AUTH_PROXY_SECRET`と同じ値にする。未設定の間は認証系アクションとactor付き要求がすべて`Unauthorized`
-- `PROXY_SECRET`: プロキシ認証の共有シークレット(Vercelの`GAS_PROXY_SECRET`と同じ値。未設定時は認証なし=移行期間)
+- `PROXY_SECRET`: **必須**。プロキシ認証の共有シークレット(Vercelの`GAS_PROXY_SECRET`と同じ値。未設定時はWeb Appへの要求がすべて`Unauthorized`。LINE webhookと`ingestEmail`を除く)
 - `INGEST_SECRET`: `ingestEmail`の`ingestKey`を照合する取込専用シークレット(英数字32〜128文字の乱数。`PROXY_SECRET`・`AUTH_PROXY_SECRET`とは別の値)。
   同じ値を利用者が中継スクリプトの設定フォームに入れる。未設定の間は`ingestEmail`がすべて`Unauthorized`(§5「カード通知の受け付け」)
 - `INGEST_PARSER_YUKI`: yuki の通知を読むパーサ名。未設定・不明は`Forbidden`。秘密値ではないが利用者の具体なのでリポジトリに書かない。
@@ -1005,7 +1002,7 @@ docsだけの変更でもVercelへ再デプロイされます。
 | Secret | `GAS_SCRIPT_ID` | Apps ScriptのスクリプトID(既存) |
 | Secret | `GAS_DEPLOYMENT_ID` | 既存Webアプリのデプロイ ID(既存) |
 | Secret | `GAS_API_URL` | GAS Web AppのURL(Vercelの同名変数と同じ値)。デプロイ判定・確認に使用 |
-| Secret | `GAS_PROXY_SECRET` | 任意。GASの`PROXY_SECRET`を有効化している場合は同じ値 |
+| Secret | `GAS_PROXY_SECRET` | **必須**。GASの`PROXY_SECRET`と同じ値(無いと`?action=version`が`Unauthorized`になり、デプロイ確認が失敗する) |
 | Secret | `VERCEL_TOKEN` | Vercelのアクセストークン |
 | Secret | `VERCEL_ORG_ID` | Vercelのチーム/ユーザーID(`.vercel/project.json`の`orgId`) |
 | Secret | `VERCEL_PROJECT_ID` | VercelのプロジェクトID(`.vercel/project.json`の`projectId`) |

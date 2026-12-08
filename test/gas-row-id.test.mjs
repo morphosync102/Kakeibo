@@ -5,6 +5,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { digestUtilities, TEST_PROXY_KEY, withKey } from './helpers/gas-proxy-key.mjs';
 
 // Unique row id column (Data / Yahoo_Data column H: RowId). Synthetic data only.
 
@@ -94,7 +95,7 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
       createTextOutput: (body) => ({ body, setMimeType: () => ({ body }) }),
     },
     GmailApp: gmail || { search: () => [], getMessagesForThreads: () => [] },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key === 'SHEET_ID' ? 'sheet-id' : undefined) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => ({ SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY })[key] }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: {
       openById: () => ({
@@ -105,6 +106,7 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
     },
     UrlFetchApp: {},
     Utilities: {
+      ...digestUtilities,
       getUuid: () => { uuidCount += 1; return randomUUID(); },
       formatDate: (date) => `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`,
     },
@@ -114,8 +116,8 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
   return { gas: sandbox, events, sheets: sheetObjects, store, uuidCount: () => uuidCount };
 }
 
-const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(payload) } }).body);
-const get = (gas, parameter = {}) => JSON.parse(gas.doGet({ parameter }).body);
+const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(withKey(payload)) } }).body);
+const get = (gas, parameter = {}) => JSON.parse(gas.doGet({ parameter: withKey(parameter) }).body);
 
 function message(id, subject, body) {
   return { getId: () => id, getSubject: () => subject, getPlainBody: () => body };

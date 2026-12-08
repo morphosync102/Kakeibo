@@ -63,13 +63,21 @@ const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSO
 const get = (gas, parameter) => JSON.parse(gas.doGet({ parameter }).body);
 const addPayload = { action: 'addTransaction', date: '2026/07/05', merchant: 'X', amount: 100, category: '食費' };
 
-test('without PROXY_SECRET requests pass (migration period) and a warning is logged', () => {
+test('without PROXY_SECRET every data request is refused (no migration pass-through) and a warning is logged', () => {
   const { gas, rows, warnings } = loadGas();
-  assert.equal(get(gas, {}).length, 1);
-  assert.equal(post(gas, addPayload).success, true);
-  assert.equal(rows.length, 3);
+  assert.deepEqual(get(gas, {}), { error: 'Unauthorized' });
+  assert.deepEqual(get(gas, { action: 'getFixedCosts' }), { error: 'Unauthorized' });
+  assert.deepEqual(post(gas, addPayload), { error: 'Unauthorized' });
+  assert.deepEqual(post(gas, { ...addPayload, key: 'anything' }), { error: 'Unauthorized' }, 'a key cannot match an unset secret');
+  assert.equal(rows.length, 2, 'nothing written');
   assert.ok(warnings.some(w => /PROXY_SECRET/.test(w)));
   assert.ok(!warnings.some(w => w.includes(DUMMY_SECRET)));
+});
+
+test('without PROXY_SECRET the LINE webhook is still acknowledged and ingestEmail keeps its own secret', () => {
+  const { gas } = loadGas();
+  assert.deepEqual(post(gas, { destination: 'synthetic-destination', events: [] }), { success: true, ignored: 'lineWebhook' });
+  assert.deepEqual(post(gas, { action: 'ingestEmail' }), { error: 'Unauthorized' }, 'INGEST_SECRET unset: refused by its own check');
 });
 
 test('with PROXY_SECRET the correct key passes for doGet (query) and doPost (body)', () => {
@@ -122,11 +130,11 @@ test('GAS_BUILD is a single placeholder line the deploy workflow can stamp with 
 });
 
 test('doGet action=version returns only the build id, behind the same authentication', () => {
-  const open = loadGas();
-  assert.deepEqual(get(open.gas, { action: 'version' }), { build: 'dev' });
-  assert.deepEqual(get(open.gas, { action: 'version', source: 'Yahoo' }), { build: 'dev' }, 'source is irrelevant for version');
+  const unset = loadGas();
+  assert.deepEqual(get(unset.gas, { action: 'version' }), { error: 'Unauthorized' }, 'no secret, no version (deploy.yml always sends the key)');
 
   const locked = loadGas({ secret: DUMMY_SECRET });
+  assert.deepEqual(get(locked.gas, { action: 'version', source: 'Yahoo', key: DUMMY_SECRET }), { build: 'dev' }, 'source is irrelevant for version');
   assert.deepEqual(get(locked.gas, { action: 'version' }), { error: 'Unauthorized' });
   assert.deepEqual(get(locked.gas, { action: 'version', key: 'wrong' }), { error: 'Unauthorized' });
   const ok = get(locked.gas, { action: 'version', key: DUMMY_SECRET });

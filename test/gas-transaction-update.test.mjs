@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { digestUtilities, TEST_PROXY_KEY, withKey } from './helpers/gas-proxy-key.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -31,7 +32,7 @@ function loadGasWithRows(rows) {
     GmailApp: {},
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: (key) => key === 'SHEET_ID' ? 'sheet-id' : undefined,
+        getProperty: (key) => ({ SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY })[key],
       }),
     },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
@@ -43,6 +44,7 @@ function loadGasWithRows(rows) {
     },
     UrlFetchApp: {},
     Utilities: {
+      ...digestUtilities,
       formatDate: (date) => {
         const year = date.getFullYear();
         const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -68,7 +70,7 @@ function sharedIdRows() {
 }
 
 function post(gas, payload) {
-  const response = gas.doPost({ postData: { contents: JSON.stringify(payload) } });
+  const response = gas.doPost({ postData: { contents: JSON.stringify(withKey(payload)) } });
   return JSON.parse(response.body);
 }
 
