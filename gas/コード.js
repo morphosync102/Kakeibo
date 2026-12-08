@@ -1965,12 +1965,22 @@ function recordImportedIds(log, source, ids) {
   return rows.length;
 }
 
+// The category of the longest Config keyword contained in the merchant
+// (IMPROVEMENTS 6-10: a specific rule added later, e.g. "AMAZON PRIME", wins
+// over a general one such as "AMAZON"). Equal lengths: the first row wins, as
+// before. No match: 未分類.
 function determineCategory(merchant, categoryMap) {
   const normMerchant = normalizeText(merchant);
+  let best = null;
+  let bestLength = 0;
   for (const map of categoryMap) {
-    if (normMerchant.indexOf(normalizeText(map.keyword)) !== -1) return map.category;
+    const keyword = normalizeText(map.keyword);
+    if (keyword.length > bestLength && normMerchant.indexOf(keyword) !== -1) {
+      best = map.category;
+      bestLength = keyword.length;
+    }
   }
-  return '未分類';
+  return best === null ? '未分類' : best;
 }
 
 function normalizeText(text) {

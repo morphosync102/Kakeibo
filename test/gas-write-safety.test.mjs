@@ -700,3 +700,20 @@ test('fixed costs of one source never touch another source (Import_Log is per so
   assert.deepEqual(addedRows(sheets), [['2026/07/10', 'Rent', 'fixed_202607_Rent_main']]);
   assert.deepEqual(sheets.Yahoo_Data.rows.slice(1).map(r => r[4]), ['fixed_202607_Rent_yahoo']);
 });
+
+// ---------------------------------------------------------------- 6-10 category learning
+
+test('category learning prefers the longest matching keyword; ties keep the first rule; no match is 未分類', () => {
+  const { gas } = loadGas();
+  const map = [
+    { keyword: 'SYNTH', category: '食費' },
+    { keyword: 'synth prime', category: 'サブスク' },
+    { keyword: 'MART', category: '日用品' },
+    { keyword: 'CAFE', category: 'カフェ' },
+  ];
+  assert.equal(gas.determineCategory('SYNTH PRIME 月額', map), 'サブスク', 'the later, more specific rule wins');
+  assert.equal(gas.determineCategory('SYNTH STORE', map), '食費');
+  assert.equal(gas.determineCategory('CAFE MART', map), '日用品', 'same length: the first row');
+  assert.equal(gas.determineCategory('OTHER', map), '未分類');
+  assert.equal(gas.determineCategory('ＳＹＮＴＨ　ＰＲＩＭＥ', map), 'サブスク', 'NFKC normalization still applies');
+});
