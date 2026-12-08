@@ -294,7 +294,7 @@ Vercel から NAS へ移しても GAS を経由する限り体感はほぼ変わ
   - **U6 対応(コード、2026-11)**: パスワードログインをコードで無効化(Vercel の `APP_PASSWORD` は削除しない決定。参照コードなし・残っていても無効)。
     `/api/auth/verify` は常に 404、`amr=pwd` は常に無効、`/login` のパスワード欄と bootstrap を削除。復旧は GAS エディタの
     `createAdminRecoveryInvite()` / `createYukiRecoveryInvite()` のみ(SPECIFICATION §2「認証」)。同時に招待画面のアプリ内ブラウザ不具合の修正と、
-    アイドル30分のアプリロック(設計書§3.12)を追加。
+    アイドル30分のアプリロック(設計書§3.12)を追加。✅ 2026-12-09 利用者の判断でアイドル時間を30日に変更(顔認証は月1回程度、仕組みは維持)。
   - **U6 残り**: E2E(`test/auth.browser.mjs`・`test/statistics-search.browser.mjs`)はパスワードでログインしているため、仮想認証器版への置換が必要。
     GAS の `authGetAdminUser` / bootstrap 分岐の削除は G5 で検討(Next.js からは呼ばない)。
 - 8-3. 三井住友カード(Vpass)の通知メールが 2025-03 以降「ご利用日時：」形式に変わり、`parseOliveBody`(旧「◇利用日：」形式)が

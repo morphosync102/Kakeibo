@@ -60,9 +60,9 @@
 | `lib/expense-analysis.ts` | 純粋関数：日付の厳密な正規化、期間集計・ゼロ補完・累積値、支出検索条件の検証・AND絞り込み・合計、カテゴリ候補 |
 | `middleware.ts` | 公開パス以外をすべて保護(判定は `lib/access.ts`)。無効なセッションは API 401、画面は `/login?returnTo=&reason=session`(Cookie削除)。権限外 source の画面はホームへ。アプリロック: 有効なセッションで `kakeibo_active` が無効なら画面は `/login?returnTo=&reason=locked`、API は 401 `Locked`(セッションは残す)。通過した要求(prefetch 除く)で `kakeibo_active` を更新、`/login` を開くと削除 |
 | `lib/access.ts` | 純粋関数: 公開パス(`isPublicPath`、完全一致+`/`終わりの接頭辞)、`decideAccess`(middleware の判定。`active` でロック判定、`/settings/*` は `isAccountPath` で source 非依存)、`isLockExemptPath`(`/api/auth/logout`)、`refreshesActivity`、`homePath`、`safeReturnTo`/`postLoginPath`(returnTo 検証)、切替用の `sourceChoices`/`switchSourceHref` |
-| `lib/app-lock.ts` | アプリロックの定数(`APP_LOCK_IDLE_MS` = 30分。唯一の定義)とクライアント側の純粋関数(`isIdleExpired`、`visibilityAction`、`shouldPing`、`readLastActive`/`markAppActive`(`kakeibo_last_active`)、`lockedLoginPath`) |
+| `lib/app-lock.ts` | アプリロックの定数(`APP_LOCK_IDLE_MS` = 30日。唯一の定義)とクライアント側の純粋関数(`isIdleExpired`、`visibilityAction`、`shouldPing`、`readLastActive`/`markAppActive`(`kakeibo_last_active`)、`lockedLoginPath`) |
 | `lib/active-session.ts` | サーバー: アプリロックの `kakeibo_active` Cookie(`a1.<期限>.<userId>.<epoch>.<署名>`、用途別の導出鍵、31分スライド)の発行・検証・Cookie 属性 |
-| `components/AppLockGuard.tsx` | ルート layout に置くクライアントのロック監視。公開パス以外で、操作時刻の記録と1分ごとの `/api/auth/session` ping、可視化・bfcache 復帰・最初のタップ・30秒ごとの確認で30分超ならロック画面へ(そのタップは握りつぶす。書き込みキューが空になってから遷移) |
+| `components/AppLockGuard.tsx` | ルート layout に置くクライアントのロック監視。公開パス以外で、操作時刻の記録と1分ごとの `/api/auth/session` ping、可視化・bfcache 復帰・最初のタップ・30秒ごとの確認で30日超ならロック画面へ(そのタップは握りつぶす。書き込みキューが空になってから遷移) |
 | `lib/client-session.ts` | クライアント: `kakeibo_` 始まりの localStorage 消去、`rememberLoginUser`(利用者変更時の消去)、`handleSessionExpired`(401 時)、`handleAppLocked`(401 `Locked`。消去せずロック画面へ)、`handleUnauthorized`(エラー語で振り分け)、`unauthorizedError`、`logout` |
 | `lib/gas-auth.ts` | サーバー: GAS 認証系アクションの呼び出し `callGasAuth`(`key`+`authKey`、エラーは GAS のコードで返す。ログは呼び出し側で秘密を伏せて出す)と、ログイン前の起動待ち短縮 `warmUpGas`(`?action=version`、インスタンスごとに60秒に1回) |
 | `lib/webauthn.ts` | サーバー(Node のみ): `@simplewebauthn/server` の薄いラッパー。`webauthnConfig`(`WEBAUTHN_RP_ID`/`WEBAUTHN_ORIGIN` のみ、Host から導出しない)、登録・認証オプション生成、検証(例外は握りつぶして null)、応答の形式検査、userHandle → userId、GAS の credential 形式への変換 |
@@ -88,7 +88,7 @@
 | `test/access.test.mjs` | middleware の判定の表駆動(利用者×パス)、公開パスと類似パス、アプリロック(locked の振り分け・公開パス除外・logout 例外・スライド更新・prefetch・`/login` での削除)、returnTo 検証、切替先、middleware.ts の実行 |
 | `test/expenses-proxy.test.mjs` / `test/client-session.test.mjs` | プロキシの 403・許可リスト・actor/authKey の除去と付与・GAS エラー変換・キャッシュキーとログに秘密が出ないこと / localStorage 消去の条件、401 `Locked` では消去せずロック画面へ(取得・書き込み・設定画面)、ログイン画面にパスワード欄が無いこと |
 | `test/helpers/load-route.mjs` | Route Handler・middleware を VM で実行するテスト用ハーネス(テストではない。`cookies` で `kakeibo_webauthn` 等も渡せる) |
-| `test/app-lock.test.mjs` | アプリロック: 30分の定数と一箇所定義、`kakeibo_active` の署名・期限・userId/epoch の紐づけ・改ざん・鍵の分離、アイドル判定・可視化復帰・ping 間隔・returnTo、`AppLockGuard` の配線 |
+| `test/app-lock.test.mjs` | アプリロック: 30日の定数と一箇所定義、`kakeibo_active` の署名・期限・userId/epoch の紐づけ・改ざん・鍵の分離、アイドル判定・可視化復帰・ping 間隔・returnTo、`AppLockGuard` の配線 |
 | `test/helpers/legacy-session.mjs` | 廃止した `amr=pwd` セッションを旧形式で作るテスト用ヘルパー(拒否の確認用。テストではない) |
 | `test/passkey-routes.test.mjs` / `test/webauthn-challenge.test.mjs` | パスキーの登録・ログイン・追加(再認証。旧 bootstrap Cookie の拒否)、ログイン・登録時の `kakeibo_active` 発行、チャレンジの再利用・期限・目的違い・対象違い、カウンタ後退、userHandle 不一致、設定不備時の 503 / チャレンジCookie・RP 設定・固定版・クライアント補助 |
 | `test/account-routes.test.mjs` / `test/line-webhook.test.mjs` | 本人のパスキー一覧・失効・全端末ログアウトと LINE 連携 API(本人以外の操作不可、表示名確定フロー)/ webhook の署名(正・誤・欠落・生本文改変)・転送の可否・返信・ログ非出力 |

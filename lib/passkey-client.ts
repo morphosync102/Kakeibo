@@ -127,7 +127,7 @@ export function isLockedLanding(searchParams: { get(name: string): string | null
     return searchParams.get('reason') === 'locked';
 }
 
-export const LOCKED_NOTICE = 'しばらく操作がなかったため、ロックしました。顔認証で再開します。';
+export const LOCKED_NOTICE = '長いあいだ操作がなかったため、ロックしました。顔認証で再開します。';
 
 // At most one automatic attempt per page (never a retry loop)
 export function createAutoStartGate() {

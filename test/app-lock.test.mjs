@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-    ACTIVE_TTL_MS, APP_LOCK_IDLE_MS, APP_LOCK_PING_INTERVAL_MS, LAST_ACTIVE_KEY, isIdleExpired, lockedLoginPath, markAppActive,
+    ACTIVE_TTL_MS, APP_LOCK_CHECK_INTERVAL_MS, APP_LOCK_IDLE_MS, APP_LOCK_PING_INTERVAL_MS, LAST_ACTIVE_KEY, isIdleExpired, lockedLoginPath, markAppActive,
     readLastActive, shouldPing, visibilityAction,
 } from '../lib/app-lock.ts';
 import { ACTIVE_COOKIE, ACTIVE_TTL_SECONDS, activeCookieOptions, createActiveToken, isActiveTokenValid } from '../lib/active-session.ts';
@@ -31,11 +31,19 @@ function memoryStorage(entries = {}) {
 
 // ---------------------------------------------------------------- the timings
 
-test('the lock is 30 minutes; the server window outlasts the client by one ping interval', () => {
-    assert.equal(APP_LOCK_IDLE_MS, 30 * MIN);
+test('the lock is 30 days; the server window outlasts the client by one ping interval', () => {
+    const DAY = 24 * 60 * MIN;
+    assert.equal(APP_LOCK_IDLE_MS, 30 * DAY);
     assert.equal(APP_LOCK_PING_INTERVAL_MS, MIN);
     assert.equal(ACTIVE_TTL_MS, APP_LOCK_IDLE_MS + APP_LOCK_PING_INTERVAL_MS);
-    assert.equal(ACTIVE_TTL_SECONDS, 31 * 60);
+    assert.equal(ACTIVE_TTL_SECONDS, 30 * 24 * 60 * 60 + 60);
+    assert.ok(Number.isSafeInteger(ACTIVE_TTL_SECONDS) && ACTIVE_TTL_SECONDS < 400 * 24 * 60 * 60, 'cookie Max-Age stays a valid integer below the browser cap');
+    // the periodic check still runs often while a screen is visible
+    assert.ok(APP_LOCK_CHECK_INTERVAL_MS <= MIN);
+    // idle just under / over the lock time
+    const now = 100 * DAY;
+    assert.equal(isIdleExpired(now - 30 * DAY + 1000, now), false);
+    assert.equal(isIdleExpired(now - 30 * DAY - 1000, now), true);
 });
 
 test('the lock time is defined in one place (lib/app-lock.ts) and only derived elsewhere', () => {
@@ -52,7 +60,7 @@ test('the lock time is defined in one place (lib/app-lock.ts) and only derived e
     const defining = files.filter(f => /APP_LOCK_IDLE_MS\s*=/.test(fs.readFileSync(new URL(f, root), 'utf8')));
     assert.deepEqual(defining, ['lib/app-lock.ts']);
     for (const file of ['lib/active-session.ts', 'components/AppLockGuard.tsx', 'middleware.ts']) {
-        assert.doesNotMatch(fs.readFileSync(new URL(file, root), 'utf8'), /30 \* 60|1800|31 \* 60|1860/, file);
+        assert.doesNotMatch(fs.readFileSync(new URL(file, root), 'utf8'), /30 \* 60|1800|31 \* 60|1860|30 \* 24|2592000/, file);
     }
 });
 
@@ -113,24 +121,27 @@ test('active tokens, sessions and WebAuthn challenges are never interchangeable'
 
 test('the active cookie is HttpOnly, SameSite=Strict, Path=/, 31 minutes, Secure in production', () => {
     assert.equal(ACTIVE_COOKIE, 'kakeibo_active');
-    assert.deepEqual(activeCookieOptions({ NODE_ENV: 'production' }), { httpOnly: true, secure: true, sameSite: 'strict', maxAge: 31 * 60, path: '/' });
+    assert.deepEqual(activeCookieOptions({ NODE_ENV: 'production' }), { httpOnly: true, secure: true, sameSite: 'strict', maxAge: 30 * 24 * 60 * 60 + 60, path: '/' });
     assert.equal(activeCookieOptions({ NODE_ENV: 'development' }).secure, false);
     assert.equal(activeCookieOptions({}, 0).maxAge, 0);
 });
 
 // ---------------------------------------------------------------- the client's clock
 
-test('idle detection: locked strictly after 30 minutes since the last interaction; unknown is not idle', () => {
-    assert.equal(isIdleExpired(now, now + 30 * MIN), false);
-    assert.equal(isIdleExpired(now, now + 30 * MIN + 1), true);
-    assert.equal(isIdleExpired(now, now + 5 * MIN), false);
+test('idle detection: locked strictly after 30 days since the last interaction; unknown is not idle', () => {
+    const DAY = 24 * 60 * MIN;
+    assert.equal(isIdleExpired(now, now + 30 * DAY), false);
+    assert.equal(isIdleExpired(now, now + 30 * DAY + 1), true);
+    assert.equal(isIdleExpired(now, now + 31 * MIN), false, 'no longer locked after 30 minutes');
+    assert.equal(isIdleExpired(now, now + 29 * DAY), false);
     assert.equal(isIdleExpired(null, now), false);
 });
 
 test('returning to the app (visibilitychange): lock only when visible and idle for too long', () => {
-    assert.equal(visibilityAction({ visible: true, lastActive: now, now: now + 31 * MIN }), 'lock');
-    assert.equal(visibilityAction({ visible: true, lastActive: now, now: now + 29 * MIN }), 'none');
-    assert.equal(visibilityAction({ visible: false, lastActive: now, now: now + 60 * MIN }), 'none', 'hidden: decide when it comes back');
+    const DAY = 24 * 60 * MIN;
+    assert.equal(visibilityAction({ visible: true, lastActive: now, now: now + 30 * DAY + MIN }), 'lock');
+    assert.equal(visibilityAction({ visible: true, lastActive: now, now: now + 29 * DAY }), 'none');
+    assert.equal(visibilityAction({ visible: false, lastActive: now, now: now + 31 * DAY }), 'none', 'hidden: decide when it comes back');
     assert.equal(visibilityAction({ visible: true, lastActive: null, now }), 'none');
 });
 

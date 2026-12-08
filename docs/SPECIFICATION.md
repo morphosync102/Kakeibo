@@ -103,15 +103,16 @@ UIのsourceレジストリは`lib/sources.ts`(id・ラベル・画面ルート�
   - アプリロック(401 `Locked`、`/login?reason=locked`)では**消去しません**(同じ利用者・同じセッションのため、解除後に再取得しない)。
     ロック画面で別の利用者がログインした場合は、上のログイン成功時の規則で消去されます。
 
-#### アプリロック(アイドル30分で顔認証を再要求)
+#### アプリロック(アイドル30日で顔認証を再要求)
 
-設計書§3.12。最後の利用から**30分**(`lib/app-lock.ts`の`APP_LOCK_IDLE_MS`。唯一の定義)を超えて開いた・戻ってきたら、セッションは残したまま顔認証を求めます。
+設計書§3.12。最後の利用から**30日**(`lib/app-lock.ts`の`APP_LOCK_IDLE_MS`。唯一の定義)を超えて開いた・戻ってきたら、セッションは残したまま顔認証を求めます。
+2026-12-09 に利用者の判断で30分から30日へ変更(顔認証は月に1回程度でよい)。セッション自体もログインから30日で切れるため、実際にはどちらか早い方で顔認証になります。
 
 - サーバー: 署名付きCookie`kakeibo_active`(`a1.<期限>.<userId>.<epoch>.<署名>`)。署名鍵は`HMAC-SHA256(SESSION_SECRET, "kakeibo/app-lock-active/v1")`で
   導出した用途専用の鍵(セッション・チャレンジとは相互に受理されない)。セッションのuserId・epochと一致するときだけ有効(全端末ログアウトのepoch+1でも無効)。
-  HttpOnly・SameSite=Strict・Path=/・本番Secure・有効31分(30分+ping間隔1分のスライド)。
+  HttpOnly・SameSite=Strict・Path=/・本番Secure・有効30日+1分(30日+ping間隔1分のスライド)。
   - 発行: パスキーログイン(`login/verify`)と招待登録(`register/verify`)の成功時。
-  - 更新: middlewareが、ロックを通過した保護パス(画面・API)への要求ごとに31分先へ更新(Next.jsのリンクprefetchは除く)。
+  - 更新: middlewareが、ロックを通過した保護パス(画面・API)への要求ごとに30日+1分先へ更新(Next.jsのリンクprefetchは除く)。
   - ロック: 有効なセッションで`kakeibo_active`が無い・期限切れ・別のuserId/epoch・改ざんなら、画面は`/login?returnTo=<パス>&reason=locked`、
     APIは401 `Locked`。source の振り分けより先に判定します(ロック中は何も見せない)。
   - 対象外: 公開パス(`/login`、`/invite`、`/api/auth/login/*`・`register/*`、`/api/auth/verify`、webhook、manifest・アイコン)と`/api/auth/logout`(ロック中でもこの端末のログアウトは可能)。
@@ -119,14 +120,14 @@ UIのsourceレジストリは`lib/sources.ts`(id・ラベル・画面ルート�
   - `/login`を開くと`kakeibo_active`を削除します(ロック画面から戻る操作で顔認証を迂回させない)。ログアウトも削除します。
 - クライアント(`components/AppLockGuard.tsx`、ルートlayoutに配置、公開パスでは何もしない):
   - 操作(pointerdown・keydown・click)の時刻をlocalStorage`kakeibo_last_active`に記録し、1分に1回だけ`GET /api/auth/session`でサーバーのCookieを更新します。
-  - 最後の操作から30分を超えていたら、画面が可視になったとき(iOSのホーム画面アプリはメモリから復帰しても要求を出さないため`visibilitychange`で判定)、
+  - 最後の操作から30日を超えていたら、画面が可視になったとき(iOSのホーム画面アプリはメモリから復帰しても要求を出さないため`visibilitychange`で判定)、
     bfcacheからの復帰、最初のタップ(そのタップは捕捉段階で止めて編集を始めさせない)、表示中の30秒ごとの確認のいずれかで
     `/login?returnTo=<今の画面>&reason=locked`へ移ります。ロック画面は自動で顔認証を始め、成功後はサーバーが検証した`returnTo`(元の画面)へ戻ります。
-  - 書き込みキュー(`lib/write-queue.ts`)に未完了の書き込みがあれば、空になってから移ります。サーバーの窓(31分)はクライアントの判定(30分)より
+  - 書き込みキュー(`lib/write-queue.ts`)に未完了の書き込みがあれば、空になってから移ります。サーバーの窓(30日+1分)はクライアントの判定(30日)より
     ping間隔ぶん長いため、クライアントが「利用中」とみなしている間に送った書き込みがロックで拒否されることはありません。
   - API(`/api/expenses`の取得・書き込み、`/settings/*`の各API、ping)が401 `Locked`を返したら、localStorageを消さずにロック画面へ移ります。
   - ログイン成功・招待登録の完了で`kakeibo_last_active`を現在時刻にします(戻った画面がすぐ再ロックされないため)。
-- ストレージが使えない端末ではクライアントの判定が働かず、サーバーの31分でロックします。リリース直後は既存の全端末が一度ロックされます(`kakeibo_active`が無いため)。
+- ストレージが使えない端末ではクライアントの判定が働かず、サーバーの30日+1分でロックします。リリース直後は既存の全端末が一度ロックされます(`kakeibo_active`が無いため)。
 
 #### パスキー(WebAuthn)
 

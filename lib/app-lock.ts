@@ -1,5 +1,7 @@
-// App lock: Face ID again after 30 minutes without use (design
-// 2026-11-yuki-and-passkeys §3.12). Shared by the browser (AppLockGuard,
+// App lock: Face ID again after 30 days without use (design
+// 2026-11-yuki-and-passkeys §3.12; shortened from 30 minutes on 2026-12-09 by
+// the user's decision: Face ID about once a month. The session itself also
+// ends 30 days after login, lib/session.ts). Shared by the browser (AppLockGuard,
 // lib/api.ts, lib/write-queue.ts) and the server (lib/active-session.ts,
 // middleware). Client-safe: no secrets, no imports, so node --test loads it
 // directly.
@@ -19,7 +21,11 @@
 //   whose client state is gone (a cold start without storage).
 
 // The idle time before the lock. The one place to change it.
-export const APP_LOCK_IDLE_MS = 30 * 60 * 1000;
+// 30 days: an integer number of ms and of seconds (the cookie Max-Age is
+// derived from it), well below the 400-day cookie cap. Nothing schedules a
+// timer with this value (timers overflow above ~24.8 days); the guard only
+// compares timestamps every APP_LOCK_CHECK_INTERVAL_MS.
+export const APP_LOCK_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 // Interactions refresh the server cookie at most this often
 export const APP_LOCK_PING_INTERVAL_MS = 60 * 1000;
 // Lifetime of the server cookie (sliding)
