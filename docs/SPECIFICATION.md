@@ -437,9 +437,9 @@ GET・POSTとも、GASにもキャッシュにも触れる前に次の順で検�
 | source(省略・`main`・`yahoo`・`yuki`) | 400 `{ error: 'Invalid source' }` |
 | POSTのaction ∈ `WRITE_ACTIONS`(GASの`WRITE_ACTIONS`と同一。テストで一致を検査。`auth*`等は不可) | 400 `{ error: 'Unknown action' }` |
 | source(省略はmain) ∈ セッションのsources | 403 `{ error: 'Forbidden' }` |
-| Vercel`GAS_AUTH_PROXY_SECRET`が設定済み | 503(actor無しの要求に落とさない) |
+| Vercel`GAS_PROXY_SECRET`と`GAS_AUTH_PROXY_SECRET`が設定済み | 503(GASを呼ばない。actor無しの要求に落とさない) |
 
-- 転送時、クライアントが送った`key`・`authKey`・`actorUserId`・`actorEpoch`は常に除去し、`key`(`GAS_PROXY_SECRET`、設定時)・
+- 転送時、クライアントが送った`key`・`authKey`・`actorUserId`・`actorEpoch`は常に除去し、`key`(`GAS_PROXY_SECRET`)・
   `authKey`(`GAS_AUTH_PROXY_SECRET`)・セッションの`actorUserId`/`actorEpoch`を付けます(GETはクエリ、POSTは本文)。
 - GETの`unstable_cache`のキーは`['gas-list', タグ, クエリ]`で、クエリはクライアント由来の値から`fresh`とサーバー専用フィールドを
   除いたもの(秘密・actorを含まない)。一覧の内容はsourceだけで決まるため、1つのエントリをそのsourceを読める利用者で共有します
@@ -909,7 +909,7 @@ Next.jsのGETは`unstable_cache`の中でGAS応答を検証し、配列以外な
 - `APP_PASSWORD`: **不要(削除してよい)**。移行期間の共有パスワードで、U6以降どのコードも参照しない(残っていてもパスワードログインは404、`amr=pwd`のセッションは無効)
 - `SESSION_SECRET`: 暗号学的乱数32バイトを64文字の16進数で設定する、サーバー専用の署名鍵。パスワードから生成せず、ソース・ログには保存しません。本番デプロイ前に設定が必要です。ローカル開発でも独立した鍵を環境変数に設定します。
 - `GAS_API_URL`
-- `GAS_PROXY_SECRET`: GASとの共有シークレット(プロキシ認証)。GASの`PROXY_SECRET`と同じ値。
+- `GAS_PROXY_SECRET`: GASとの共有シークレット(プロキシ認証)。GASの`PROXY_SECRET`と同じ値。**必須**(未設定の間`/api/expenses`は503、`/api/auth/*`は`NotConfigured`)。
 - `WEBAUTHN_RP_ID`: パスキーのRP ID(本番ドメインのホスト名。`vercel.app`は不可で完全なホスト名。ローカルは`localhost`)。秘密値ではない
 - `WEBAUTHN_ORIGIN`: パスキーの期待するorigin(`https://<本番ドメイン>`。ローカルは`http://localhost:3000`)。秘密値ではない。
   `WEBAUTHN_RP_ID`と合わせて未設定・不正の間はパスキーのAPIがすべて503(§2「パスキー」)。RP IDを変えると登録済みのパスキーは使えなくなる

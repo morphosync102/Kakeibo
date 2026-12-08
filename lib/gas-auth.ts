@@ -1,6 +1,6 @@
 // Server-side only. Calls a GAS auth action (design §5.6, SPECIFICATION
-// "認証API"): always POST, with `key` (GAS_PROXY_SECRET, when set) and
-// `authKey` (GAS_AUTH_PROXY_SECRET, required). Only /api/auth/* routes use
+// "認証API"): always POST, with `key` (GAS_PROXY_SECRET) and `authKey`
+// (GAS_AUTH_PROXY_SECRET), both required (GAS refuses without them). Only /api/auth/* routes use
 // this; /api/expenses never forwards auth actions.
 // Never logs: callers log `error` (a GAS code or a fixed word), never secrets.
 
@@ -21,7 +21,7 @@ export type GasAuthResult =
     | { ok: false; error: string; detail?: string };
 
 export function isGasAuthConfigured(env: GasAuthEnv): boolean {
-    return Boolean(env.GAS_API_URL) && Boolean(env.GAS_AUTH_PROXY_SECRET);
+    return Boolean(env.GAS_API_URL) && Boolean(env.GAS_PROXY_SECRET) && Boolean(env.GAS_AUTH_PROXY_SECRET);
 }
 
 export async function callGasAuth(
@@ -35,7 +35,7 @@ export async function callGasAuth(
         if (name !== 'action' && name !== 'key' && name !== 'authKey') body[name] = value;
     }
     body.action = action;
-    if (env.GAS_PROXY_SECRET) body.key = env.GAS_PROXY_SECRET;
+    body.key = env.GAS_PROXY_SECRET;
     body.authKey = env.GAS_AUTH_PROXY_SECRET;
     let data: unknown;
     try {
@@ -70,11 +70,11 @@ export const GAS_WARM_UP_INTERVAL_MS = 60_000;
 export function createGasWarmUp(intervalMs = GAS_WARM_UP_INTERVAL_MS) {
     let lastSentAt: number | null = null;
     return async function warmUpGas({ env, fetchImpl = fetch, now = Date.now() }: { env: GasAuthEnv; fetchImpl?: typeof fetch; now?: number }): Promise<boolean> {
-        if (!env.GAS_API_URL) return false;
+        // Without the key GAS answers Unauthorized without starting any work
+        if (!env.GAS_API_URL || !env.GAS_PROXY_SECRET) return false;
         if (lastSentAt !== null && now - lastSentAt < intervalMs) return false;
         lastSentAt = now;
-        const query = new URLSearchParams({ action: 'version' });
-        if (env.GAS_PROXY_SECRET) query.set('key', env.GAS_PROXY_SECRET);
+        const query = new URLSearchParams({ action: 'version', key: env.GAS_PROXY_SECRET });
         try {
             const res = await fetchImpl(`${env.GAS_API_URL}?${query}`, { method: 'GET', cache: 'no-store' });
             await res.text();

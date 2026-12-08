@@ -85,7 +85,7 @@ export function toGasQuery(searchParams: URLSearchParams): string {
 }
 
 export interface GasCredentials {
-    key?: string; // GAS_PROXY_SECRET (unset during its migration period)
+    key?: string; // GAS_PROXY_SECRET (the route refuses to call GAS without it)
     authKey?: string; // GAS_AUTH_PROXY_SECRET (required whenever an actor is sent)
     actor?: { userId: string; epoch: number }; // from the verified session
 }

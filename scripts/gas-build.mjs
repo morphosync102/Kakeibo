@@ -4,7 +4,8 @@
 // action, a 'dev' build, an error). Used by .github/workflows/deploy.yml to
 // decide whether gas/ must be deployed and to verify a deployment.
 //
-// Env: GAS_API_URL (Web App /exec URL), GAS_PROXY_SECRET (optional key).
+// Env: GAS_API_URL (Web App /exec URL), GAS_PROXY_SECRET (the key; required:
+// GAS answers Unauthorized without it, which reads as "unknown build").
 // Never prints the response body (an old GAS answers this request with the
 // full expense list) nor the key. Only a GAS `error` string goes to stderr.
 

@@ -13,7 +13,7 @@ const DUMMY_KEY = 'dummy-gas-proxy-secret';
 const DUMMY_AUTH_KEY = 'dummy-gas-auth-proxy-secret';
 const ADMIN = { userId: 'u_admin_synthetic', epoch: 7, sources: ['main', 'yahoo'], homeSource: 'main' };
 const YUKI = { userId: 'u_member_synthetic', epoch: 2, sources: ['yuki', 'main'], homeSource: 'yuki' };
-const BASE_ENV = { SESSION_SECRET: secret, APP_PASSWORD: 'synthetic-password', GAS_AUTH_PROXY_SECRET: DUMMY_AUTH_KEY };
+const BASE_ENV = { SESSION_SECRET: secret, APP_PASSWORD: 'synthetic-password', GAS_PROXY_SECRET: DUMMY_KEY, GAS_AUTH_PROXY_SECRET: DUMMY_AUTH_KEY };
 
 const session = (user = ADMIN, amr = 'pk') => createSession(secret, { ...user, amr });
 
@@ -265,14 +265,13 @@ test('POST sends key, authKey and the session actor; client-supplied ones are ov
   for (const s of [DUMMY_KEY, DUMMY_AUTH_KEY]) assert.ok(!text.includes(s), 'secrets are never returned');
 });
 
-test('without GAS_PROXY_SECRET no key is sent (migration), but authKey and the actor still are', async () => {
-  const r = await route();
-  await r.GET(getReq('?source=main&key=c'));
-  assert.equal(sentQuery(r).get('key'), null);
-  assert.equal(sentQuery(r).get('authKey'), DUMMY_AUTH_KEY);
-  await r.POST(postReq({ action: 'addTransaction', source: 'main', key: 'c' }));
-  assert.equal('key' in sentBody(r), false);
-  assert.equal(sentBody(r).authKey, DUMMY_AUTH_KEY);
+test('without GAS_PROXY_SECRET the proxy fails closed (503) and never calls GAS, even with a client key', async () => {
+  const r = await route({ env: { GAS_PROXY_SECRET: undefined } });
+  for (const res of [await r.GET(getReq('?source=main&key=c')), await r.GET(getReq('?source=main&fresh=1')), await r.POST(postReq({ action: 'addTransaction', source: 'main', key: 'c' }))]) {
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'Service Unavailable' });
+  }
+  assert.equal(r.calls.length, 0);
 });
 
 test('without GAS_AUTH_PROXY_SECRET the proxy fails closed (503) instead of sending an actor-less request', async () => {

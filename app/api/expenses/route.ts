@@ -18,7 +18,7 @@ const FIXED_COST_ACTIONS = ['getFixedCosts', 'addFixedCost', 'deleteFixedCost'];
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 // Shared secrets, read per request, never logged or returned:
-// - GAS_PROXY_SECRET: `key` (IMPROVEMENTS 4-1; unset = migration period, not sent)
+// - GAS_PROXY_SECRET: `key` (IMPROVEMENTS 4-1; required: GAS refuses requests without it)
 // - GAS_AUTH_PROXY_SECRET: `authKey`, sent with the session's actor (design §5.6-5.7)
 function gasSecrets() {
     return { key: process.env.GAS_PROXY_SECRET || undefined, authKey: process.env.GAS_AUTH_PROXY_SECRET || undefined };
@@ -87,14 +87,14 @@ async function currentSession() {
 
 // Checks shared by GET and POST, before GAS or the cache is touched: the
 // session (signature, expiry, the removed password login's amr=pwd), the source
-// against the session's sources, and the auth proxy secret (an actor is
-// always sent, so a missing authKey fails closed instead of sending an
-// actor-less request).
+// against the session's sources, and both proxy secrets (fail closed: GAS
+// refuses a request without `key`, and an actor is always sent, so a missing
+// authKey must not turn into an actor-less request).
 function authorize(session: Session, source: string): { credentials: GasCredentials } | { response: NextResponse } {
     if (!session.sources.includes(effectiveSource(source))) return { response: json({ error: 'Forbidden' }, 403) };
     const { key, authKey } = gasSecrets();
-    if (!authKey) {
-        console.error('GAS_AUTH_PROXY_SECRET is not configured; refusing to call GAS.');
+    if (!key || !authKey) {
+        console.error(`${!key ? 'GAS_PROXY_SECRET' : 'GAS_AUTH_PROXY_SECRET'} is not configured; refusing to call GAS.`);
         return { response: json({ error: 'Service Unavailable' }, 503) };
     }
     return { credentials: { key, authKey, actor: { userId: session.userId, epoch: session.epoch } } };

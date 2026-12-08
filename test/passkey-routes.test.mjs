@@ -280,6 +280,24 @@ test('login/options wakes GAS after its answer (GET ?action=version with key, ne
     // no URL: nothing; a transport error is swallowed
     assert.equal(await createGasWarmUp()({ env: {}, fetchImpl }), false);
     assert.equal(await createGasWarmUp()({ env, fetchImpl: async () => { throw new Error('down'); } }), true);
+    // no key: GAS would refuse it, so nothing is sent
+    const before = urls.length;
+    assert.equal(await createGasWarmUp()({ env: { ...env, GAS_PROXY_SECRET: undefined }, fetchImpl }), false);
+    assert.equal(urls.length, before);
+});
+
+test('GAS auth calls fail closed (NotConfigured, no request) without GAS_PROXY_SECRET or GAS_AUTH_PROXY_SECRET', async () => {
+    const { callGasAuth, isGasAuthConfigured } = await import('../lib/gas-auth.ts');
+    const full = { GAS_API_URL: 'http://localhost/synthetic-upstream', GAS_PROXY_SECRET: DUMMY_KEY, GAS_AUTH_PROXY_SECRET: DUMMY_AUTH_KEY };
+    assert.equal(isGasAuthConfigured(full), true);
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; return new Response('{"success":true}'); };
+    for (const missing of ['GAS_API_URL', 'GAS_PROXY_SECRET', 'GAS_AUTH_PROXY_SECRET']) {
+        const env = { ...full, [missing]: undefined };
+        assert.equal(isGasAuthConfigured(env), false, missing);
+        assert.deepEqual(await callGasAuth('authListCredentials', {}, { env, fetchImpl }), { ok: false, error: 'NotConfigured' }, missing);
+    }
+    assert.equal(calls, 0);
 });
 
 test('a GAS build before challengeHash: the old blocking use record with challengeHash; replay refused', async () => {
