@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { fetchExpenses, Expense } from '@/lib/api';
+import { normalizeExpenses } from '@/lib/expense-analysis';
 import { isSameExpense } from '@/lib/expense-identity';
 import { fetchDiscardAction, getPendingWrites, getSettledWrites, shouldApplyFetch, subscribePendingWrites } from '@/lib/write-queue';
 import type { SourceId } from '@/lib/sources';
@@ -89,7 +90,8 @@ export function useExpenses(source: SourceId) {
         const cached = localStorage.getItem(cacheKey);
         if (cached) {
             try {
-                setExpensesState(JSON.parse(cached));
+                // A list cached by an older version may hold unnormalized rows
+                setExpensesState(normalizeExpenses(JSON.parse(cached)));
                 setLoading(false); // Show cached data immediately
             } catch (e) {
                 console.error('Failed to parse cache', e);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateExpenses, aggregateCategories, categoryExpensesByYear, searchExpenses, expenseCategories } from '../lib/expense-analysis.ts';
+import { aggregateExpenses, aggregateCategories, categoryExpensesByYear, searchExpenses, expenseCategories, normalizeExpenses } from '../lib/expense-analysis.ts';
 
 const item = (date, amount, type = 'Expense', merchant = '架空 Shop', category = '') => ({ date, amount, type, merchant, category });
 const data = [item('2024/12/31', 1000, 'Income'), item('2025/02/01', 400), item('2025/02/28', 100, undefined), item('2025/03/01', 20, 'Other')];
@@ -84,4 +84,29 @@ test('category totals follow the period, exclude income and group blank as 未�
     assert.deepEqual(yearly.years, [2025, 2024]);
     assert.deepEqual(yearly.rows.map(r => [r.category, r.amounts, r.total]), [['交通費', [600, 0], 600], ['食費', [200, 300], 500], ['未分類', [200, 0], 200]]);
     assert.deepEqual(yearly.yearTotals, [1000, 300]);
+});
+
+test('normalizeExpenses: hand-edited cells are coerced, rows without a real date or amount are dropped (6-2)', () => {
+  const rows = normalizeExpenses([
+    { id: 'm1', date: '2026/7/5', merchant: 'A', amount: '1,200', category: '食費', type: 'Expense', rowId: 'r1' },
+    { id: 12345, date: '2026-07-06', merchant: 777, amount: '¥3,000', category: null, type: 'Income' },
+    { date: '2026/07/04', merchant: 'C', amount: 500 },
+    { date: '', merchant: 'no date', amount: 100 },
+    { date: '2026/02/30', merchant: 'impossible', amount: 100 },
+    { date: undefined, merchant: 'undefined date', amount: 100 },
+    { date: '2026/07/01', merchant: 'bad amount', amount: 'abc' },
+    { date: '2026/07/01', merchant: 'NaN', amount: Number.NaN },
+    null, 'text', 3,
+  ]);
+  assert.deepEqual(rows, [
+    { date: '2026/07/06', merchant: '777', amount: 3000, category: '', type: 'Income', id: '12345' },
+    { date: '2026/07/05', merchant: 'A', amount: 1200, category: '食費', type: 'Expense', id: 'm1', rowId: 'r1' },
+    { date: '2026/07/04', merchant: 'C', amount: 500, category: '', type: 'Expense' },
+  ]);
+  assert.deepEqual(normalizeExpenses({ error: 'x' }), []);
+  // totals and search no longer concatenate strings or crash
+  const total = aggregateExpenses(rows, { mode: 'month', month: '2026-07' }).totals;
+  assert.equal(total.expense, 1700);
+  assert.equal(total.income, 3000);
+  assert.equal(searchExpenses(rows, { keyword: '7' }).items.length, 0, 'numeric merchant is searchable without TypeError');
 });

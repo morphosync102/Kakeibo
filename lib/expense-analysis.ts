@@ -27,6 +27,55 @@ export function dateKey(value: string): string | null {
     return `${y}-${m}-${d}`;
 }
 
+// Rows as the sheet may hold them after a hand edit (IMPROVEMENTS 6-2):
+// "1,200" / "¥1,200" amounts, numbers as merchants, empty or impossible dates.
+// Returns well-typed rows sorted by date (newest first). A row without a real
+// date or a finite amount is dropped: it cannot be placed in a month or
+// summed, and would crash totals and the search.
+export function normalizeExpenses(raw: unknown): Expense[] {
+    if (!Array.isArray(raw)) return [];
+    const rows: Expense[] = [];
+    for (const value of raw) {
+        if (!value || typeof value !== 'object') continue;
+        const item = value as Record<string, unknown>;
+        const date = normalizeDate(item.date);
+        const amount = toAmount(item.amount);
+        if (!date || amount === null) continue;
+        const row: Expense = {
+            date,
+            merchant: toText(item.merchant),
+            amount,
+            category: toText(item.category),
+            type: item.type === 'Income' ? 'Income' : 'Expense',
+        };
+        if (item.id !== undefined && item.id !== null && item.id !== '') row.id = String(item.id);
+        if (typeof item.rowId === 'string' && item.rowId) row.rowId = item.rowId;
+        rows.push(row);
+    }
+    return rows.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function toText(value: unknown): string {
+    return value === undefined || value === null ? '' : String(value);
+}
+
+function toAmount(value: unknown): number | null {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    if (typeof value !== 'string') return null;
+    const text = value.normalize('NFKC').replace(/[,\s¥円]/g, '');
+    if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
+    return Number(text);
+}
+
+// 'YYYY/M/D' or 'YYYY-MM-DD' (optionally with a time) -> 'YYYY/MM/DD', or null
+function normalizeDate(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[ T].*)?$/.exec(value.trim());
+    if (!match) return null;
+    const key = dateKey(`${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`);
+    return key ? key.replace(/-/g, '/') : null;
+}
+
 export function aggregateExpenses(expenses: Expense[], period: StatisticsPeriod) {
     const totals = { income: 0, expense: 0, balance: 0 };
     const rows = expenses.flatMap(item => {

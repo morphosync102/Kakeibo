@@ -614,6 +614,9 @@ userId・inviteIdは128ビットです。
 - `GET /api/expenses?source=yahoo`: 個人用明細一覧
 - `GET /api/expenses?action=getFixedCosts[&source=yahoo]`: 固定費一覧
 
+ブラウザは受け取った明細を`normalizeExpenses`(`lib/expense-analysis.ts`)で整えます(2026-12-09、IMPROVEMENTS 6-2): 金額は数値か`"1,200"`・`"¥1,200"`のような文字列を数値に、
+店舗名・カテゴリ・idは文字列に、日付は`YYYY/MM/DD`にそろえ、実在する日付か有限の金額が無い行は表示・集計から除きます(シートの行は変えない)。端末キャッシュの読み込みにも適用します。
+
 GAS直接(プロキシ非経由、デプロイ確認用): `?action=version` → `{ "build": "<commit SHA または dev>" }`(認証対象)。
 
 `source`はGET/POST共通で、GASはレジストリの`main`(家庭用)・`yahoo`(個人用)・`yuki`(Yuki用)と、

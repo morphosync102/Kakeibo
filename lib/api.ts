@@ -1,5 +1,6 @@
 import type { SourceId } from './sources';
 import { handleUnauthorized, unauthorizedError } from './client-session.ts';
+import { normalizeExpenses } from './expense-analysis.ts';
 
 export interface Expense {
   id?: string; // MessageId (shared by rows from the same email)
@@ -32,6 +33,6 @@ export async function fetchExpenses(source: SourceId, { fresh = false }: { fresh
     throw new Error(data?.error || 'Unexpected response');
   }
 
-  // Sort by date desc
-  return data.sort((a: Expense, b: Expense) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  // Typed rows (hand-edited cells such as "1,200" or an empty date), newest first
+  return normalizeExpenses(data);
 }
