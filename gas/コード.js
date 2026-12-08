@@ -825,6 +825,48 @@ function getExpensesWithCache(source) {
   return jsonTextOutput(jsonStr);
 }
 
+// --- Helper: values written to Data / Config / Fixed (IMPROVEMENTS 7-2) ---
+// A string starting with = + - @ would be read by Sheets as a formula. Such a
+// value is written with a leading apostrophe, which Sheets stores as text and
+// does not return as part of the value. Other values are returned unchanged.
+const SHEET_FORMULA_PREFIX = /^[=+\-@]/;
+const MAX_SHEET_TEXT_LENGTH = 200;
+
+function toSheetText(value) {
+  return typeof value === 'string' && SHEET_FORMULA_PREFIX.test(value) ? "'" + value : value;
+}
+
+// A required free-text field (merchant, fixed-cost name): trimmed, 1-200
+// characters, or null.
+function readRequiredText(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  return text.length > 0 && text.length <= MAX_SHEET_TEXT_LENGTH ? text : null;
+}
+
+// An optional category: '' when absent, the trimmed string (at most 200
+// characters), or null when invalid.
+function readCategoryParam(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  return text.length <= MAX_SHEET_TEXT_LENGTH ? text : null;
+}
+
+// A positive finite amount (number or numeric string), or null
+function readAmountParam(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const amount = Number(value);
+  return isFinite(amount) && amount > 0 ? amount : null;
+}
+
+// 'Expense' (also when absent) or 'Income', or null
+function readTypeParam(value) {
+  if (value === undefined || value === null || value === '') return 'Expense';
+  return value === 'Expense' || value === 'Income' ? value : null;
+}
+
 // --- API: Write Data ---
 const WRITE_ACTIONS = [
   'addTransaction',
@@ -891,15 +933,27 @@ function handleWriteAction(params, source, actor) {
       const sheet = ss.getSheetByName(sheets.data);
       if (!sheet) return {error: `No sheet: ${sheets.data}`};
 
+      // Validated before anything is written (IMPROVEMENTS 7-2)
+      const date = normalizeTransactionDate(params.date);
+      if (!date) return {error: 'Invalid transaction date'};
+      const amount = readAmountParam(params.amount);
+      if (amount === null) return {error: 'Invalid amount'};
+      const merchant = readRequiredText(params.merchant);
+      if (merchant === null) return {error: 'Invalid merchant'};
+      const type = readTypeParam(params.type);
+      if (type === null) return {error: 'Invalid type'};
+      const category = readCategoryParam(params.category);
+      if (category === null) return {error: 'Invalid category'};
+
       ensureRowIdColumn(sheet);
       sheet.appendRow([
-        params.date,
-        params.merchant,
-        Number(params.amount),
-        Number(params.amount) > 0 && params.type !== 'Income' ? params.category : (params.category || '未分類'),
+        date,
+        toSheetText(merchant),
+        amount,
+        toSheetText(type === 'Income' ? (category || '未分類') : category),
         'manual_' + new Date().getTime(),
         new Date(),
-        params.type || 'Expense',
+        type,
         newRowId()
       ]);
       result = {success: true, message: 'Added transaction'};
@@ -910,12 +964,23 @@ function handleWriteAction(params, source, actor) {
       const sheet = ss.getSheetByName(sheets.fixed);
       if (!sheet) return {error: `No sheet: ${sheets.fixed}`};
 
+      const type = readTypeParam(params.type);
+      if (type === null) return {error: 'Invalid type'};
+      const name = readRequiredText(params.name);
+      if (name === null) return {error: 'Invalid name'};
+      const amount = readAmountParam(params.amount);
+      if (amount === null) return {error: 'Invalid amount'};
+      const day = Number(params.day);
+      if (!Number.isInteger(day) || day < 1 || day > 31) return {error: 'Invalid day'};
+      const category = readCategoryParam(params.category);
+      if (category === null) return {error: 'Invalid category'};
+
       sheet.appendRow([
-        params.type,
-        params.name,
-        Number(params.amount),
-        Number(params.day),
-        params.category
+        type,
+        toSheetText(name),
+        amount,
+        day,
+        toSheetText(category)
       ]);
       result = {success: true};
       shouldClearCache = true;
@@ -989,11 +1054,13 @@ function handleWriteAction(params, source, actor) {
       }
       if (params.merchant !== undefined) {
         const merchant = String(params.merchant).trim();
-        if (!merchant) return {error: 'Invalid merchant'};
+        if (!merchant || merchant.length > MAX_SHEET_TEXT_LENGTH) return {error: 'Invalid merchant'};
         updates.merchant = merchant;
       }
       if (params.category !== undefined) {
-        updates.category = String(params.category);
+        const category = readCategoryParam(params.category);
+        if (category === null) return {error: 'Invalid category'};
+        updates.category = category;
       }
       if (Object.keys(updates).length === 0) return {error: 'No fields to update'};
 
@@ -1009,9 +1076,9 @@ function handleWriteAction(params, source, actor) {
       );
       const found = index !== -1;
       if (found) {
-        if (updates.merchant !== undefined) sheet.getRange(index + 1, 2).setValue(updates.merchant);
+        if (updates.merchant !== undefined) sheet.getRange(index + 1, 2).setValue(toSheetText(updates.merchant));
         if (updates.amount !== undefined) sheet.getRange(index + 1, 3).setValue(updates.amount);
-        if (updates.category !== undefined) sheet.getRange(index + 1, 4).setValue(updates.category);
+        if (updates.category !== undefined) sheet.getRange(index + 1, 4).setValue(toSheetText(updates.category));
       }
 
       if (found) {
@@ -1057,14 +1124,17 @@ function handleWriteAction(params, source, actor) {
       // The category group of `source` limited to the actor's sources
       // (no actor: main + yahoo as before). Data and Config of other sources
       // are never touched.
+      if (typeof params.merchant !== 'string' || params.merchant === '' || params.merchant.length > MAX_SHEET_TEXT_LENGTH) return {error: 'Invalid merchant'};
+      const validCategory = readCategoryParam(params.category);
+      if (validCategory === null || validCategory === '') return {error: 'Invalid category'};
       const targetSources = getCategoryUpdateSources(source, actor);
       targetSources.forEach(src => {
         const targetSheets = getTargetSheets(src);
 
         // 1. Update existing transactions in Data Sheet
         const sheet = ss.getSheetByName(targetSheets.data);
-        const targetMerchant = params.merchant;
-        const newCategory = params.category;
+        const targetMerchant = params.merchant; // matched as sent (the value the list returned)
+        const newCategory = toSheetText(validCategory);
 
         if (sheet) {
            const data = sheet.getDataRange().getValues();
@@ -1090,7 +1160,7 @@ function handleWriteAction(params, source, actor) {
           }
 
           if (!ruleUpdated) {
-            configSheet.appendRow([targetMerchant, newCategory]);
+            configSheet.appendRow([toSheetText(targetMerchant), newCategory]);
           }
         }
       });
@@ -1259,9 +1329,9 @@ function addDueFixedCosts(source, now) {
     const dateStr = `${currentMonthStr}/${String(dueDay).padStart(2, '0')}`;
     newRows.push([
       dateStr,
-      row[1], // Name
+      toSheetText(row[1]), // Name (Sheets returns a text '=...' without its apostrophe)
       row[2], // Amount
-      row[4], // Category
+      toSheetText(row[4]), // Category
       uniqueId,
       new Date(),
       row[0], // Type
@@ -1903,7 +1973,12 @@ function appendImportedRowsLocked(sheet, rows, source, options) {
   const log = useLog ? readImportLog(source) : null;
   const newRows = rows
     .filter(row => !existingIds.has(row[4]) && !(log && log.ids.has(String(row[4]))))
-    .map(row => row.slice(0, ROW_ID_COLUMN - 1).concat([newRowId()]));
+    .map(row => {
+      const out = row.slice(0, ROW_ID_COLUMN - 1).concat([newRowId()]);
+      out[1] = toSheetText(out[1]); // merchant from a mail (external text)
+      out[3] = toSheetText(out[3]); // category from Config
+      return out;
+    });
   if (log) {
     // New rows, plus ids already in the sheet but not yet logged (rows imported
     // before Import_Log existed), so deleting them later does not revive them.

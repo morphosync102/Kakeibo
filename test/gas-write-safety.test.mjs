@@ -717,3 +717,78 @@ test('category learning prefers the longest matching keyword; ties keep the firs
   assert.equal(gas.determineCategory('OTHER', map), '未分類');
   assert.equal(gas.determineCategory('ＳＹＮＴＨ　ＰＲＩＭＥ', map), 'サブスク', 'NFKC normalization still applies');
 });
+
+// ---------------------------------------------------------------- 7-2 formula injection and validation
+
+const sheetsForWrites = () => ({
+  Data: dataRows(), Config: [['支払い先', '分類']], Fixed: fixedRows(),
+  Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']],
+});
+
+test('values starting with = + - @ are written as text (leading apostrophe) on every write path', () => {
+  const { gas, sheets } = loadGas({ sheets: sheetsForWrites() });
+  assert.equal(post(gas, { action: 'addTransaction', date: '2026/07/05', merchant: '=HYPERLINK("x")', amount: 100, category: '+cat' }).success, true);
+  const added = sheets.Data.rows.at(-1);
+  assert.equal(added[1], `'=HYPERLINK("x")`);
+  assert.equal(added[3], "'+cat");
+  assert.equal(added[2], 100);
+
+  assert.equal(post(gas, { action: 'addFixedCost', type: 'Expense', name: '@name', amount: 5000, day: 1, category: '-x' }).success, true);
+  assert.deepEqual(sheets.Fixed.rows.at(-1), ['Expense', "'@name", 5000, 1, "'-x"]);
+
+  assert.equal(post(gas, { action: 'updateTransaction', id: 'msg-1', currentDate: '2026/07/01', currentMerchant: 'Store A', currentAmount: 1000, merchant: '=1+1', category: '@c' }).success, true);
+  assert.equal(sheets.Data.rows[1][1], "'=1+1");
+  assert.equal(sheets.Data.rows[1][3], "'@c");
+
+  assert.equal(post(gas, { action: 'updateCategory', merchant: '-SHOP', category: '=cat' }).success, true);
+  assert.deepEqual(sheets.Config.rows.at(-1), ["'-SHOP", "'=cat"]);
+  assert.equal(post(gas, { action: 'addTransaction', date: '2026/07/05', merchant: 'Plain 店', amount: 1, category: '食費' }).success, true);
+  assert.equal(sheets.Data.rows.at(-1)[1], 'Plain 店', 'ordinary values are unchanged');
+});
+
+test('imported mail rows and fixed costs are protected too', () => {
+  const mail = loadGas({ sheets: { Data: [[...DATA_HEADER]], Config: [['支払い先', '分類']] }, gmail: rakutenGmail('inj', '利用日: 2026/07/03\n利用先: =EVIL()\n利用金額: 100円\n') });
+  mail.gas.extractRakutenEmails();
+  assert.equal(mail.sheets.Data.rows[1][1], "'=EVIL()");
+
+  const fixed = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: [[...FIXED_HEADER], ['Expense', '=NAME', 100, 10, '+cat']] } });
+  fixed.gas.processFixedCostsForSource('main', new Date(2026, 6, 10));
+  assert.equal(fixed.sheets.Data.rows[1][1], "'=NAME");
+  assert.equal(fixed.sheets.Data.rows[1][3], "'+cat");
+  assert.equal(fixed.sheets.Data.rows[1][4], 'fixed_202607_=NAME_main', 'the id keeps its legacy format');
+});
+
+test('addTransaction and addFixedCost reject invalid input with a clear error and write nothing', () => {
+  const base = { action: 'addTransaction', date: '2026/07/05', merchant: 'X', amount: 100, category: '食費' };
+  const cases = [
+    [{ date: '2026/02/30' }, 'Invalid transaction date'], [{ date: 'yesterday' }, 'Invalid transaction date'], [{ date: undefined }, 'Invalid transaction date'],
+    [{ amount: 0 }, 'Invalid amount'], [{ amount: -5 }, 'Invalid amount'], [{ amount: 'abc' }, 'Invalid amount'], [{ amount: '' }, 'Invalid amount'], [{ amount: null }, 'Invalid amount'],
+    [{ merchant: '' }, 'Invalid merchant'], [{ merchant: '   ' }, 'Invalid merchant'], [{ merchant: 'x'.repeat(201) }, 'Invalid merchant'],
+    [{ type: 'Refund' }, 'Invalid type'], [{ category: 5 }, 'Invalid category'],
+  ];
+  for (const [override, error] of cases) {
+    const { gas, sheets } = loadGas({ sheets: sheetsForWrites() });
+    assert.deepEqual(post(gas, { ...base, ...override }), { error }, JSON.stringify(override));
+    assert.equal(sheets.Data.rows.length, 2);
+  }
+  const { gas, sheets } = loadGas({ sheets: sheetsForWrites() });
+  assert.equal(post(gas, { ...base, date: '2026-7-5', amount: '1200', type: 'Income', category: '' }).success, true);
+  assert.deepEqual(sheets.Data.rows.at(-1).slice(0, 4).concat(sheets.Data.rows.at(-1)[6]), ['2026/07/05', 'X', 1200, '未分類', 'Income']);
+
+  const fixedBase = { action: 'addFixedCost', type: 'Expense', name: 'Gym', amount: 5000, day: 1, category: 'その他' };
+  for (const [override, error] of [[{ day: 0 }, 'Invalid day'], [{ day: 32 }, 'Invalid day'], [{ day: '1.5' }, 'Invalid day'], [{ amount: 0 }, 'Invalid amount'], [{ name: '' }, 'Invalid name'], [{ type: 'x' }, 'Invalid type']]) {
+    const loaded = loadGas({ sheets: sheetsForWrites() });
+    assert.deepEqual(post(loaded.gas, { ...fixedBase, ...override }), { error }, JSON.stringify(override));
+    assert.equal(loaded.sheets.Fixed.rows.length, 4);
+  }
+  const fixedOk = loadGas({ sheets: sheetsForWrites() });
+  assert.equal(post(fixedOk.gas, { ...fixedBase, amount: '5000', day: '27' }).success, true, 'the UI sends strings');
+  assert.deepEqual(fixedOk.sheets.Fixed.rows.at(-1), ['Expense', 'Gym', 5000, 27, 'その他']);
+});
+
+test('updateCategory rejects an empty merchant or category', () => {
+  const { gas, sheets } = loadGas({ sheets: sheetsForWrites() });
+  assert.deepEqual(post(gas, { action: 'updateCategory', merchant: '', category: '食費' }), { error: 'Invalid merchant' });
+  assert.deepEqual(post(gas, { action: 'updateCategory', merchant: 'Store A', category: '' }), { error: 'Invalid category' });
+  assert.equal(sheets.Config.rows.length, 1);
+});

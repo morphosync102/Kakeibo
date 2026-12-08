@@ -249,6 +249,7 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
 
 - 7-1. ログイン: 試行回数制限なし。(パスワードの定数時間比較と `returnTo` の検証は U2 で対応済み。パスワードログインはパスキー移行後に廃止予定)
 - 7-2. Sheets への数式インジェクション(先頭 `= + - @`)、`addTransaction` の金額・日付未検証。GASデプロイ必要。
+  ✅ 対応済み (2026-12-09): `= + - @` 始まりは `'` 付きで文字列として保存(全書き込み・取込・固定費)、`addTransaction` / `addFixedCost` / `updateTransaction` / `updateCategory` の入力検証(SPECIFICATION §4)。
 - 7-3. 収入/支出判定が3か所に重複、月カード集計が未メモ化。`lib/expense-analysis` に集約。
 - 7-4. アクセシビリティ: `lang="en"`、拡大禁止、アイコンボタンの `aria-label`、クリック可能 `div`、label 未紐付け。
 - 7-5. テスト空白: deleteFixedCost、メール取込(パース・重複判定)、processFixedCosts、source 検証。

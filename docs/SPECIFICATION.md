@@ -650,6 +650,18 @@ APIルートの`maxDuration`は60秒です(クライアントの書き込みタ�
 上の表がプロキシ経由で呼べる`WRITE_ACTIONS`のすべてです。GASには別に、中継スクリプト専用の`ingestEmail`(`INGEST_SECRET`で認証、
 プロキシ非経由、`PROXY_SECRET`の照合より前に分岐)があります(§5「カード通知の受け付け」)。
 
+入力の検証と数式の無効化(2026-12-09、IMPROVEMENTS 7-2。書き込み前に検証し、不正なら何も書かずにエラー):
+
+- `addTransaction`: dateは実在する`YYYY/MM/DD`(`-`区切り可。`YYYY/MM/DD`に正規化して保存)以外は`Invalid transaction date`、
+  amountは0より大きい有限の数(数値文字列可)以外は`Invalid amount`、merchantは空白のみ・201文字以上なら`Invalid merchant`、
+  typeは省略(=`Expense`)・`Expense`・`Income`以外は`Invalid type`、categoryは文字列・200文字以内以外は`Invalid category`。
+  収入でcategoryが空なら`未分類`。
+- `addFixedCost`: typeとamountは上と同じ、nameは空・201文字以上なら`Invalid name`、dayは1〜31の整数(数値文字列可)以外は`Invalid day`。
+- `updateTransaction`: categoryは上と同じ、merchantは201文字以上も`Invalid merchant`。
+- `updateCategory`: merchant(空・201文字以上)は`Invalid merchant`、category(空・200文字超)は`Invalid category`。
+- `= + - @`で始まる文字列(店舗名・カテゴリ・固定費名、取込メールの店舗名、固定費の自動登録で写す名称・カテゴリ)は、先頭に`'`を付けて書き込みます。
+  Sheetsは文字列として保存し、`'`は値に含めずに返すため、一覧・照合は入力どおりの値で動きます。
+
 GASはJSONで`{ success: true, ... }`または`{ error: "..." }`を返します。
 全書き込みactionはScript Lock内で行を読み直して照合してから書き込みます。20秒以内に
 ロックを取得できない場合は何も変更せず`{ "error": "Busy" }`を返します(クライアントは失敗として扱う)。
