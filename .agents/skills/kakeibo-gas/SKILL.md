@@ -222,7 +222,9 @@ Report content:
 - JCB shopping notification emails from `mail@qa.jcb.co.jp` go to `Yahoo_Data`.
 - Dedupe (`appendImportedRowsLocked`): MessageId in column E of the target sheet OR recorded for the same source in
   `Import_Log` (source, id, processedAt; created on first use under the lock). Every id that became a row is
-  logged, so a row the user deleted is not re-imported (IMPROVEMENTS 4-3). Fixed costs log their uniqueId there too.
+  logged (after the Data write succeeds), so a row the user deleted is not re-imported (IMPROVEMENTS 4-3). The Vpass
+  re-import and its preview skip logged ids too. Fixed costs log their uniqueId there too and keep the last processed
+  day in Script Property `FIXED_COSTS_DONE_<SOURCE>` (a run handles only the days after it, up to today).
   `ingestEmail` passes `{skipImportLog: true}` (its record is `Ingest_Log`).
 
 Vpass (三井住友カード / Olive, `statement@vpass.ne.jp`) parser: `parseVpassEmail(body)` = the 2025-03+ format

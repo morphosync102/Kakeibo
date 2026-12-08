@@ -1139,7 +1139,7 @@ function handleWriteAction(params, source, actor) {
         if (sheet) {
            const data = sheet.getDataRange().getValues();
            for (let i = 1; i < data.length; i++) {
-             if (data[i][1] === targetMerchant) {
+             if (String(data[i][1]) === String(targetMerchant)) { // a numeric-looking cell reads as a number
                sheet.getRange(i + 1, 4).setValue(newCategory);
              }
            }
@@ -1262,16 +1262,33 @@ function getFixedCostDueDay(day, month) {
   return Math.min(value, lastDay);
 }
 
-// Import_Log id marking when catch-up started for a source (IMPROVEMENTS 6-1):
-// days of the month before it are never caught up, so a fixed-cost row the user
-// deleted before Import_Log recorded fixed costs is not added again.
-const FIXED_CATCHUP_MARKER_PREFIX = 'fixed_catchup_since_';
+// Script Property FIXED_COSTS_DONE_<SOURCE> = 'YYYYMMDD': the last day whose
+// fixed costs were processed for that source (IMPROVEMENTS 6-1). A run handles
+// only the days after it, up to today, so a day the trigger missed is caught up
+// but a fixed cost added or renamed later is not back-dated to an earlier day.
+// Unset (first run): today only. Not set by any user; delete it to start over.
+function getFixedCostsDonePropertyKey(source) {
+  getSourceConfig(source);
+  return `FIXED_COSTS_DONE_${source.toUpperCase()}`;
+}
+
+// The first day of the current month to handle, given the stored day key.
+// Same month: the day after it (the same day again when it is today, so a
+// manual re-run today still adds a cost added today). Earlier month: the 1st
+// (days of a previous month are not caught up). Unset or unreadable: today.
+function getFixedCostsFirstDay(doneKey, todayKey) {
+  if (typeof doneKey !== 'string' || !/^\d{8}$/.test(doneKey)) return Number(todayKey.slice(6, 8));
+  if (doneKey >= todayKey) return Number(todayKey.slice(6, 8));
+  if (doneKey.slice(0, 6) !== todayKey.slice(0, 6)) return 1;
+  return Number(doneKey.slice(6, 8)) + 1;
+}
 
 // Must be called while holding the script lock (duplicate check + append).
 // Adds, dated on its due day, every fixed cost of the current month whose due
-// day (getFixedCostDueDay) is today or earlier and whose uniqueId is neither in
-// the Data sheet nor in Import_Log, so a day the trigger missed is caught up
-// and a row the user deleted is not added again.
+// day (getFixedCostDueDay) lies in [first day to handle, today] and whose
+// uniqueId is neither in the Data sheet nor in Import_Log (a row the user
+// deleted is not added again). Data is written first, then the ids are logged
+// and the processed day advanced: a failure leaves the day to the next run.
 function addDueFixedCosts(source, now) {
   const sheets = getTargetSheets(source);
   const ss = SpreadsheetApp.openById(SHEET_ID);
@@ -1288,28 +1305,15 @@ function addDueFixedCosts(source, now) {
   const currentMonthStr = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, '0')}`;
   const todayKey = `${currentMonthStr.replace('/', '')}${String(currentDay).padStart(2, '0')}`;
 
+  const props = PropertiesService.getScriptProperties();
+  const doneKey = getFixedCostsDonePropertyKey(source);
+  const firstDay = getFixedCostsFirstDay(props.getProperty(doneKey), todayKey);
+
   const fixedData = fixedSheet.getDataRange().getValues();
   if (fixedData.length > 0) fixedData.shift();
 
   const existingIds = getExistingMessageIds(dataSheet);
   const log = readImportLog(source);
-
-  // First run with catch-up: only today is due (as before); later runs catch
-  // up from the marker's day (same month) or from the 1st.
-  let firstDay = 1;
-  let marker = null;
-  log.ids.forEach(id => {
-    if (id.indexOf(FIXED_CATCHUP_MARKER_PREFIX) === 0) {
-      const since = id.slice(FIXED_CATCHUP_MARKER_PREFIX.length);
-      if (!marker || since > marker) marker = since;
-    }
-  });
-  if (!marker) {
-    recordImportedIds(log, source, [FIXED_CATCHUP_MARKER_PREFIX + todayKey]);
-    firstDay = currentDay;
-  } else if (marker.slice(0, 6) === todayKey.slice(0, 6)) {
-    firstDay = Number(marker.slice(6, 8)) || 1;
-  }
 
   const newRows = [];
   const seenIds = [];
@@ -1339,9 +1343,6 @@ function addDueFixedCosts(source, now) {
     ]);
   });
 
-  // Added and already present ids alike: a row the user deletes stays deleted
-  recordImportedIds(log, source, seenIds);
-
   if (newRows.length > 0) {
     ensureRowIdColumn(dataSheet);
     dataSheet.getRange(dataSheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
@@ -1349,6 +1350,11 @@ function addDueFixedCosts(source, now) {
     // Clear cache since we added data
     clearCache(source);
   }
+
+  // After the Data write: added and already present ids alike (a row the user
+  // deletes stays deleted), then the processed day
+  recordImportedIds(log, source, seenIds);
+  props.setProperty(doneKey, todayKey);
 }
 
 // --- Migration: RowId for existing rows (run once from the Apps Script editor) ---
@@ -1716,10 +1722,11 @@ function vpassMatchKey(date, amount) {
   return day && Number.isFinite(value) ? `${day}|${value}` : null;
 }
 
-// The sheet's MessageIds and, per date|amount, the number of expense rows that
-// were not imported from a mail
+// The sheet's MessageIds plus the ids yahoo recorded in Import_Log (a row the
+// user deleted is not re-imported, in the preview as in the re-import) and, per
+// date|amount, the number of expense rows that were not imported from a mail
 function readVpassExisting(sheet) {
-  const ids = new Set();
+  const ids = new Set(readImportLog(VPASS_TARGET_SOURCE, {readOnly: true}).ids);
   const manual = {};
   const lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
@@ -1979,16 +1986,19 @@ function appendImportedRowsLocked(sheet, rows, source, options) {
       out[3] = toSheetText(out[3]); // category from Config
       return out;
     });
+  if (newRows.length > 0) {
+    ensureRowIdColumn(sheet);
+    sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
+    clearCache(source);
+  }
   if (log) {
-    // New rows, plus ids already in the sheet but not yet logged (rows imported
-    // before Import_Log existed), so deleting them later does not revive them.
-    // Ids only in the log (deleted rows) are already recorded.
+    // Only after the Data write (a failed write must not mark mails as
+    // imported; at worst a failure after it re-imports once). New rows, plus
+    // ids already in the sheet but not yet logged (rows imported before
+    // Import_Log existed), so deleting them later does not revive them. Ids
+    // only in the log (deleted rows) are already recorded.
     recordImportedIds(log, source, rows.map(row => row[4]));
   }
-  if (newRows.length === 0) return 0;
-  ensureRowIdColumn(sheet);
-  sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
-  clearCache(source);
   return newRows.length;
 }
 
@@ -2003,10 +2013,12 @@ const IMPORT_LOG_HEADERS = Object.freeze(['source', 'id', 'processedAt']);
 
 // Must be called while holding the script lock. Returns {sheet, ids: Set of
 // id strings of `source`}; creates the sheet with its header when missing.
-function readImportLog(source) {
+// options.readOnly (previews, no lock needed): never creates it ({sheet: null, ids: empty}).
+function readImportLog(source, options) {
   getSourceConfig(source);
   const ss = SpreadsheetApp.openById(SHEET_ID);
   let sheet = ss.getSheetByName(IMPORT_LOG_SHEET_NAME);
+  if (!sheet && options && options.readOnly) return {sheet: null, ids: new Set()};
   if (!sheet) {
     sheet = ss.insertSheet(IMPORT_LOG_SHEET_NAME);
     // Column B as plain text: an all-digit mail id must not become a number
@@ -2036,7 +2048,11 @@ function recordImportedIds(log, source, ids) {
     rows.push([source, key, now]);
   });
   if (rows.length === 0) return 0;
-  log.sheet.getRange(log.sheet.getLastRow() + 1, 1, rows.length, IMPORT_LOG_HEADERS.length).setValues(rows);
+  const first = log.sheet.getLastRow() + 1;
+  // Plain text for every appended id too (the sheet may have been created by
+  // hand, or grown past the rows formatted at creation)
+  log.sheet.getRange(first, 2, rows.length, 1).setNumberFormat('@');
+  log.sheet.getRange(first, 1, rows.length, IMPORT_LOG_HEADERS.length).setValues(rows);
   return rows.length;
 }
 

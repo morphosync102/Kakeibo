@@ -73,6 +73,7 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
   for (const [name, rows] of Object.entries(sheets)) sheetObjects[name] = createSheet(name, rows, events, maxColumns[name]);
   const store = new Map();
   let uuidCount = 0;
+  const sandboxProps = { SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY };
   const sandbox = {
     console: { log: () => {}, warn: () => {}, error: () => {} },
     CacheService: {
@@ -95,7 +96,7 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
       createTextOutput: (body) => ({ body, setMimeType: () => ({ body }) }),
     },
     GmailApp: gmail || { search: () => [], getMessagesForThreads: () => [] },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => ({ SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY })[key] }) },
+    PropertiesService: { getScriptProperties: () => { const props = sandboxProps; return { getProperty: (key) => props[key], setProperty: (key, value) => { props[key] = String(value); } }; } },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: {
       openById: () => ({

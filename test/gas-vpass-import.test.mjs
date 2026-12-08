@@ -60,7 +60,7 @@ function gmailWith(threads, queries = []) {
   };
 }
 
-function loadGas({ yahooData = [[...DATA_HEADER]], config = [['支払い先', '分類']], gmail, lockAvailable = true, onLock } = {}) {
+function loadGas({ yahooData = [[...DATA_HEADER]], config = [['支払い先', '分類']], gmail, lockAvailable = true, onLock, importLog } = {}) {
   const events = [];
   const logs = [];
   const sheets = {
@@ -68,6 +68,7 @@ function loadGas({ yahooData = [[...DATA_HEADER]], config = [['支払い先', '�
     Yahoo_Config: createSheet('Yahoo_Config', config, events),
     Data: createSheet('Data', [[...DATA_HEADER]], events),
   };
+  if (importLog) sheets.Import_Log = createSheet('Import_Log', importLog, events);
   const store = new Map();
   let uuid = 0;
   const sandbox = {
@@ -429,4 +430,14 @@ test('debugLatestVpassParse logs counts and yes/no checks only, never values', (
   assert.equal(plain(none.gas.debugLatestVpassParse()).found, false);
   const unknown = loadGas({ gmail: gmailWith([[message('vp-u', '新しいお知らせ')]]) });
   assert.equal(plain(unknown.gas.debugLatestVpassParse()).format, 'none');
+});
+
+test('preview and re-import both skip mails recorded in Import_Log for yahoo (a row the user deleted stays deleted)', () => {
+  const threads = [[message(mid(70), 'ご利用日時：2026/10/01\n架空店A\n500円')], [message(mid(71), 'ご利用日時：2026/10/02\n架空店B\n600円')]];
+  const importLog = [['source', 'id', 'processedAt'], ['yahoo', mid(70), 'ts'], ['main', mid(71), 'ts']];
+  const { gas, sheets } = loadGas({ gmail: gmailWith(threads), importLog });
+  const preview = plain(gas.previewVpassReimport('2025/03/01'));
+  assert.equal(preview.wouldAdd, 1, 'only the mail not logged for yahoo (a main entry does not count)');
+  assert.equal(plain(gas.reimportVpassSince('2025/03/01')).added, preview.wouldAdd);
+  assert.deepEqual(sheets.Yahoo_Data.rows.slice(1).map(r => r[4]), [mid(71)]);
 });

@@ -108,7 +108,7 @@ function loadGas({ sheets = allSheets(), properties = BOTH } = {}) {
       createTextOutput: (body) => ({ body, setMimeType: () => ({ body }) }),
     },
     GmailApp: {},
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => props[key] }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => props[key], setProperty: (key, value) => { props[key] = String(value); } }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: {
       openById: () => ({ getSheetByName: (name) => sheetObjects[name] || null, insertSheet: (name) => (sheetObjects[name] = createSheet(name, [], events)) }),

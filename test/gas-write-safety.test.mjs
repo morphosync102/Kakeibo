@@ -28,7 +28,7 @@ function createSheet(name, rows, events) {
     getMaxRows: () => 1000,
     insertColumnsAfter: () => {},
     getRange: (row, column, numRows = 1, numColumns = 1) => ({
-      setNumberFormat: () => {},
+      setNumberFormat: (format) => events.push(`format:${name}:${column}:${format}`),
       getValues: () => {
         events.push(`read:${name}`);
         return rows.slice(row - 1, row - 1 + numRows).map(r => r.slice(column - 1, column - 1 + numColumns));
@@ -90,8 +90,9 @@ function createCache(events) {
   };
 }
 
-function loadGas({ sheets = {}, lockAvailable = true, onLock, gmail } = {}) {
+function loadGas({ sheets = {}, lockAvailable = true, onLock, gmail, properties = {} } = {}) {
   const events = [];
+  const props = { SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY, ...properties };
   const sheetObjects = {};
   for (const [name, rows] of Object.entries(sheets)) sheetObjects[name] = createSheet(name, rows, events);
   const cache = createCache(events);
@@ -117,7 +118,7 @@ function loadGas({ sheets = {}, lockAvailable = true, onLock, gmail } = {}) {
     },
     GmailApp: gmail || { search: () => [], getMessagesForThreads: () => [] },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (key) => ({ SHEET_ID: 'sheet-id', PROXY_SECRET: TEST_PROXY_KEY })[key] }),
+      getScriptProperties: () => ({ getProperty: (key) => props[key], setProperty: (key, value) => { props[key] = String(value); } }),
     },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: {
@@ -136,7 +137,7 @@ function loadGas({ sheets = {}, lockAvailable = true, onLock, gmail } = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(gasSource, sandbox);
-  return { gas: sandbox, events, cache, sheets: sheetObjects };
+  return { gas: sandbox, events, cache, sheets: sheetObjects, props };
 }
 
 const post = (gas, payload) => JSON.parse(gas.doPost({ postData: { contents: JSON.stringify(withKey(payload)) } }).body);
@@ -791,4 +792,63 @@ test('updateCategory rejects an empty merchant or category', () => {
   assert.deepEqual(post(gas, { action: 'updateCategory', merchant: '', category: '食費' }), { error: 'Invalid merchant' });
   assert.deepEqual(post(gas, { action: 'updateCategory', merchant: 'Store A', category: '' }), { error: 'Invalid category' });
   assert.equal(sheets.Config.rows.length, 1);
+});
+
+// ---------------------------------------------------------------- review follow-ups (2026-12-09)
+
+test('fixed costs: a cost added or renamed after its day has passed is not back-dated; a same-day re-run still adds today\'s', () => {
+  const fixed = fixedFor(['Rent', 1]);
+  const { gas, sheets, props } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixed } });
+  gas.processFixedCostsForSource('main', new Date(2026, 11, 1));
+  assert.equal(props.FIXED_COSTS_DONE_MAIN, '20261201');
+  gas.processFixedCostsForSource('main', new Date(2026, 11, 20));
+  fixed.push(['Expense', 'Gym', 1000, 5, '固定費']); // added on 12/20, due on the 5th
+  fixed[1][1] = '家賃'; // renamed on 12/20: a new id
+  gas.processFixedCostsForSource('main', new Date(2026, 11, 21));
+  assert.deepEqual(addedRows(sheets), [['2026/12/01', 'Rent', 'fixed_202612_Rent_main']], 'no 12/05 Gym, no second rent');
+  fixed.push(['Expense', 'Today', 1000, 21, '固定費']); // added after today's run, due today
+  gas.processFixedCostsForSource('main', new Date(2026, 11, 21));
+  assert.deepEqual(addedRows(sheets).slice(1), [['2026/12/21', 'Today', 'fixed_202612_Today_main']]);
+  gas.processFixedCostsForSource('main', new Date(2027, 0, 6)); // next month: from the 1st
+  assert.deepEqual(addedRows(sheets).slice(2).map(r => r[2]), ['fixed_202701_家賃_main', 'fixed_202701_Gym_main']);
+});
+
+test('fixed costs: a run that could not take the lock does not advance the processed day, so the next run catches up', () => {
+  const { gas, sheets, props } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Phone', 7]) }, properties: { FIXED_COSTS_DONE_MAIN: '20260705' } });
+  gas.processFixedCostsForSource('main', new Date(2026, 6, 6));
+  assert.equal(props.FIXED_COSTS_DONE_MAIN, '20260706');
+  const busy = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Phone', 7]) }, properties: { FIXED_COSTS_DONE_MAIN: '20260706' }, lockAvailable: false });
+  busy.gas.processFixedCostsForSource('main', new Date(2026, 6, 7));
+  assert.equal(busy.props.FIXED_COSTS_DONE_MAIN, '20260706');
+  assert.equal(sheets.Data.rows.length, 1);
+});
+
+test('a failed Data write records nothing in Import_Log and does not advance the processed day (no silent loss)', () => {
+  const mail = loadGas({ sheets: { Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']] }, gmail: jcbGmail('jcb-fail') });
+  const realGetRange = mail.sheets.Yahoo_Data.getRange;
+  mail.sheets.Yahoo_Data.getRange = (...args) => ({ ...realGetRange(...args), setValues: () => { throw new Error('Service error'); } });
+  assert.throws(() => mail.gas.extractJcbEmails(), /Service error/);
+  assert.ok(!(mail.sheets.Import_Log?.rows || []).some(r => r[1] === 'jcb-fail'), 'the mail is retried by the next run');
+
+  const fixed = loadGas({ sheets: { Data: [[...DATA_HEADER]], Fixed: fixedFor(['Rent', 10]) }, properties: { FIXED_COSTS_DONE_MAIN: '20260709' } });
+  const dataRange = fixed.sheets.Data.getRange;
+  fixed.sheets.Data.getRange = (...args) => ({ ...dataRange(...args), setValues: () => { throw new Error('Service error'); } });
+  assert.throws(() => fixed.gas.processFixedCostsForSource('main', new Date(2026, 6, 10)), /Service error/);
+  assert.equal(fixed.props.FIXED_COSTS_DONE_MAIN, '20260709');
+  assert.ok(!(fixed.sheets.Import_Log?.rows || []).some(r => r[1] === 'fixed_202607_Rent_main'));
+});
+
+test('every id appended to Import_Log is formatted as plain text (all-digit Gmail ids stay strings)', () => {
+  const { gas, events } = loadGas({ sheets: { Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']], Import_Log: [['source', 'id', 'processedAt']] }, gmail: jcbGmail('1234567890123456') });
+  gas.extractJcbEmails();
+  const format = events.indexOf('format:Import_Log:2:@');
+  assert.ok(format !== -1, events.join(','));
+  assert.ok(format < events.lastIndexOf('write:Import_Log'));
+});
+
+test('updateCategory matches a merchant cell that the sheet reads as a number', () => {
+  const data = [[...DATA_HEADER], ['2026/07/01', 7110, 500, '未分類', 'msg-n', 'ts', 'Expense']];
+  const { gas, sheets } = loadGas({ sheets: { Data: data, Config: [['支払い先', '分類']], Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']] } });
+  assert.equal(post(gas, { action: 'updateCategory', merchant: '7110', category: '食費' }).success, true);
+  assert.equal(sheets.Data.rows[1][3], '食費');
 });
