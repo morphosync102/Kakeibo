@@ -17,6 +17,34 @@ export interface SearchFilters {
     maxAmount?: string;
 }
 
+// The one income/expense rule (AGENTS.md): only Type === "Income" is income,
+// every other row (Expense, empty, anything else) is an expense (7-3).
+export function isIncome(item: Pick<Expense, 'type'>): boolean {
+    return item.type === 'Income';
+}
+
+export interface IncomeExpenseSummary { income: number; expense: number; balance: number }
+
+export function summarizeIncomeExpense(items: Expense[]): IncomeExpenseSummary {
+    let income = 0;
+    let expense = 0;
+    for (const item of items) {
+        if (isIncome(item)) income += item.amount;
+        else expense += item.amount;
+    }
+    return { income, expense, balance: income - expense };
+}
+
+// Rows per month key 'YYYY/MM' (rows come normalized: date 'YYYY/MM/DD')
+export function groupByMonth(items: Expense[]): Record<string, Expense[]> {
+    const grouped: Record<string, Expense[]> = {};
+    for (const item of items) {
+        const key = item.date.substring(0, 7);
+        (grouped[key] ||= []).push(item);
+    }
+    return grouped;
+}
+
 // Compare calendar dates without local timezone / UTC conversion shifts.
 export function dateKey(value: string): string | null {
     const match = /^(\d{4})[/-](\d{2})[/-](\d{2})$/.exec(value);
@@ -111,7 +139,7 @@ export function aggregateExpenses(expenses: Expense[], period: StatisticsPeriod)
     }
     for (const { item, date } of rows) {
         const point = grouped.get(date.slice(0, period.mode === 'month' ? 10 : 7));
-        if (point) point[item.type === 'Income' ? 'income' : 'expense'] += item.amount;
+        if (point) point[isIncome(item) ? 'income' : 'expense'] += item.amount;
     }
     let cumulative = 0;
     const points = [...grouped.values()].map(point => {
@@ -139,7 +167,7 @@ export function aggregateCategories(expenses: Expense[], period: StatisticsPerio
     const sums = new Map<string, number>();
     for (const item of expenses) {
         const date = dateKey(item.date);
-        if (item.type === 'Income' || !date || !inPeriod(date, period)) continue;
+        if (isIncome(item) || !date || !inPeriod(date, period)) continue;
         const category = item.category || '未分類';
         sums.set(category, (sums.get(category) || 0) + item.amount);
     }
@@ -154,7 +182,7 @@ export function categoryExpensesByYear(expenses: Expense[]) {
     const yearSet = new Set<number>();
     for (const item of expenses) {
         const date = dateKey(item.date);
-        if (item.type === 'Income' || !date) continue;
+        if (isIncome(item) || !date) continue;
         const year = Number(date.slice(0, 4));
         const category = item.category || '未分類';
         yearSet.add(year);
@@ -175,7 +203,7 @@ export function categoryExpensesByYear(expenses: Expense[]) {
 // The rows of a dashboard category: expenses only, like the chart they come
 // from (an income category with the same name, e.g. その他, is not mixed in)
 export function expensesInCategory(expenses: Expense[], category: string): Expense[] {
-    return expenses.filter(item => item.type !== 'Income' && (item.category || '未分類') === category);
+    return expenses.filter(item => !isIncome(item) && (item.category || '未分類') === category);
 }
 
 // Optimistic merchant-wide category change: every row with this merchant
@@ -192,7 +220,7 @@ export function applyMerchantCategory(expenses: Expense[], merchant: string, cat
 
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 export const expenseCategories = (expenses: Expense[]) => [...new Set(expenses
-    .filter(item => item.type !== 'Income').map(item => item.category || '未分類'))].sort();
+    .filter(item => !isIncome(item)).map(item => item.category || '未分類'))].sort();
 
 export function searchExpenses(expenses: Expense[], filters: SearchFilters) {
     const errors: Partial<Record<keyof SearchFilters, string>> = {};
@@ -214,7 +242,7 @@ export function searchExpenses(expenses: Expense[], filters: SearchFilters) {
     if (Object.keys(errors).length) return { items: [], total: 0, errors };
     const keyword = normalize(filters.keyword || '');
     const items = expenses.filter(item => {
-        if (item.type === 'Income') return false;
+        if (isIncome(item)) return false;
         const date = dateKey(item.date);
         return normalize(item.merchant).includes(keyword)
             && (!filters.startDate || (date !== null && date >= filters.startDate))

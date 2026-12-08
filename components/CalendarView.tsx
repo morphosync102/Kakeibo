@@ -12,6 +12,7 @@ import BottomNav from '@/components/BottomNav';
 import SourceSwitcher from '@/components/SourceSwitcher';
 import ExpenseDetailModal from './ExpenseDetailModal';
 import { swipeMonthDelta, type Point } from '@/lib/gestures';
+import { isIncome } from '@/lib/expense-analysis';
 import ExpenseSearch from './ExpenseSearch';
 import { Expense } from '@/lib/api';
 import { getSource, type SourceId } from '@/lib/sources';
@@ -76,7 +77,7 @@ export default function CalendarView({ source }: CalendarViewProps) {
                 totals = { income: 0, expense: 0, items: [] };
                 map.set(key, totals);
             }
-            if (item.type === 'Income') {
+            if (isIncome(item)) {
                 totals.income += item.amount;
             } else {
                 totals.expense += item.amount;
@@ -304,7 +305,7 @@ export default function CalendarView({ source }: CalendarViewProps) {
                                             <div className={clsx("font-medium truncate", textColor)}>{item.merchant}</div>
                                             <span className={clsx(
                                                 "inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap",
-                                                item.type === 'Income'
+                                                isIncome(item)
                                                     ? (isDarkMode ? "bg-emerald-900/30 text-emerald-400" : "bg-emerald-100 text-emerald-600")
                                                     : (isDarkMode ? "bg-slate-800 text-slate-400" : "bg-gray-100 text-gray-500")
                                             )}>
@@ -313,11 +314,11 @@ export default function CalendarView({ source }: CalendarViewProps) {
                                         </div>
                                         <div className={clsx(
                                             "text-lg font-bold whitespace-nowrap shrink-0",
-                                            item.type === 'Income'
+                                            isIncome(item)
                                                 ? (isDarkMode ? "text-emerald-400" : "text-emerald-600")
                                                 : (isDarkMode ? "text-gray-100" : "text-gray-900")
                                         )}>
-                                            {item.type === 'Income' ? '+' : ''}¥{item.amount.toLocaleString()}
+                                            {isIncome(item) ? '+' : ''}¥{item.amount.toLocaleString()}
                                         </div>
                                     </div>
                                 ))}

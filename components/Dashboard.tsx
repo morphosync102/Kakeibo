@@ -12,7 +12,7 @@ import SourceSwitcher from '@/components/SourceSwitcher';
 import ExpenseDetailModal from './ExpenseDetailModal';
 import { Expense } from '@/lib/api';
 import { EXPENSE_CATEGORIES as CATEGORIES } from '@/lib/categories';
-import { expensesInCategory } from '@/lib/expense-analysis';
+import { expensesInCategory, groupByMonth, isIncome, summarizeIncomeExpense, type IncomeExpenseSummary } from '@/lib/expense-analysis';
 import { getSource, type SourceId } from '@/lib/sources';
 import { ACCENT_CLASSES, pickMode } from '@/lib/theme';
 
@@ -45,16 +45,13 @@ export default function Dashboard({ source }: DashboardProps) {
     const subTextColor = isDarkMode ? 'text-gray-400' : 'text-gray-500';
     const headerBg = isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-white border-b';
 
-    // 1. Group expenses by month
-    const monthlyData = useMemo(() => {
-        const grouped: Record<string, typeof expenses> = {};
-        expenses.forEach(item => {
-            const monthKey = item.date.substring(0, 7); // YYYY/MM
-            if (!grouped[monthKey]) grouped[monthKey] = [];
-            grouped[monthKey].push(item);
-        });
-        return grouped;
-    }, [expenses]);
+    // 1. Group expenses by month, and each month's totals once per list (7-3)
+    const monthlyData = useMemo(() => groupByMonth(expenses), [expenses]);
+    const monthlyTotals = useMemo(() => {
+        const totals: Record<string, IncomeExpenseSummary> = {};
+        for (const [month, items] of Object.entries(monthlyData)) totals[month] = summarizeIncomeExpense(items);
+        return totals;
+    }, [monthlyData]);
 
     // 2. Generate list of months
     const availableMonths = useMemo(() => {
@@ -69,12 +66,12 @@ export default function Dashboard({ source }: DashboardProps) {
     }, [monthlyData, selectedMonth]);
 
     const currentViewTotal = useMemo(() => {
-        return currentViewData.filter(d => d.type !== 'Income').reduce((sum, item) => sum + item.amount, 0);
+        return summarizeIncomeExpense(currentViewData).expense;
     }, [currentViewData]);
 
     const categoryChartData = useMemo(() => {
         const catTotals: Record<string, number> = {};
-        currentViewData.filter(d => d.type !== 'Income').forEach(item => {
+        currentViewData.filter(d => !isIncome(d)).forEach(item => {
             const cat = item.category || '未分類';
             catTotals[cat] = (catTotals[cat] || 0) + item.amount;
         });
@@ -190,14 +187,10 @@ export default function Dashboard({ source }: DashboardProps) {
                     className="flex overflow-x-auto snap-x snap-mandatory p-4 gap-4 scrollbar-hide"
                 >
                     {availableMonths.map((month) => {
-                        const dataForMonth = monthlyData[month] || [];
-                        // const total = dataForMonth.reduce((s, i) => s + i.amount, 0);
                         const isCurrent = month === selectedMonth;
                         const isRealCurrentMonth = month === currentMonth;
 
-                        const income = dataForMonth.filter(d => d.type === 'Income').reduce((s, i) => s + i.amount, 0);
-                        const expense = dataForMonth.filter(d => d.type !== 'Income').reduce((s, i) => s + i.amount, 0);
-                        const balance = income - expense;
+                        const { income, expense, balance } = monthlyTotals[month] || { income: 0, expense: 0, balance: 0 };
 
                         return (
                             <div
@@ -372,7 +365,7 @@ export default function Dashboard({ source }: DashboardProps) {
                                     <div className={clsx("font-medium line-clamp-1", isDarkMode ? "text-gray-200" : "text-gray-800")}>{item.merchant}</div>
                                     <span className={clsx(
                                         "inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full",
-                                        item.type === 'Income'
+                                        isIncome(item)
                                             ? (isDarkMode ? "bg-emerald-900/30 text-emerald-400" : "bg-emerald-100 text-emerald-600")
                                             : (isDarkMode ? "bg-slate-800 text-slate-400" : "bg-gray-100 text-gray-500")
                                     )}>
@@ -382,11 +375,11 @@ export default function Dashboard({ source }: DashboardProps) {
                                 <div className="flex items-center gap-3">
                                     <div className={clsx(
                                         "text-lg font-bold",
-                                        item.type === 'Income'
+                                        isIncome(item)
                                             ? (isDarkMode ? "text-emerald-400" : "text-emerald-600")
                                             : (isDarkMode ? "text-gray-100" : "text-gray-900")
                                     )}>
-                                        {item.type === 'Income' ? '+' : ''}¥{item.amount.toLocaleString()}
+                                        {isIncome(item) ? '+' : ''}¥{item.amount.toLocaleString()}
                                     </div>
                                 </div>
                             </div>

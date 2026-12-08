@@ -6,6 +6,7 @@ import { X, Trash2, Save, AlertCircle, CalendarDays, JapaneseYen } from 'lucide-
 import { Expense } from '@/lib/api';
 import { categoriesForType } from '@/lib/categories';
 import { isWriteTimeout, postWrite } from '@/lib/write-queue';
+import { isIncome } from '@/lib/expense-analysis';
 import { describeFields, otherUnsavedFields, type EditField } from '@/lib/expense-edit';
 import type { SourceId } from '@/lib/sources';
 
@@ -254,7 +255,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
                     <div className="text-center space-y-2">
                         <div className="text-sm text-gray-500 dark:text-gray-400">{expense.date}</div>
                         <div className="text-xl font-bold text-gray-900 dark:text-white line-clamp-2">{expense.merchant}</div>
-                        <div className={clsx("text-3xl font-bold font-mono tracking-tight", expense.type === 'Income' ? "text-emerald-500" : "text-gray-900 dark:text-white")}>
+                        <div className={clsx("text-3xl font-bold font-mono tracking-tight", isIncome(expense) ? "text-emerald-500" : "text-gray-900 dark:text-white")}>
                             ¥{expense.amount.toLocaleString()}
                         </div>
                     </div>

@@ -57,7 +57,7 @@
 | `lib/sources.ts` | UI の source レジストリ(`SOURCES` / `SOURCE_IDS`: id・ラベル・basePath・見出し・テーマ)、`isSourceId`、`getSource`(未知は例外)、`sourceFromPathname`、`sourceHref`。GAS の `SOURCES` と id・順序・ラベルが一致(テストで検査) |
 | `lib/theme.ts` | accent(`indigo` / `pink`)ごとのクラス対応表 `ACCENT_CLASSES`(完全なクラス名のみ。indigo は従来のクラスそのまま)と `pickMode` |
 | `lib/categories.ts` | 支出・収入カテゴリ定数の正本(全コンポーネントがここから import) |
-| `lib/expense-analysis.ts` | 純粋関数：日付の厳密な正規化、期間集計・ゼロ補完・累積値、支出検索条件の検証・AND絞り込み・合計、カテゴリ候補 |
+| `lib/expense-analysis.ts` | 純粋関数：日付の厳密な正規化、期間集計・ゼロ補完・累積値、支出検索条件の検証・AND絞り込み・合計、カテゴリ候補、収入判定(`isIncome`。唯一の定義)・収支集計・月別グループ、取得データの正規化(`normalizeExpenses`)、カテゴリ絞り込み・店舗一括の楽観更新 |
 | `middleware.ts` | 公開パス以外をすべて保護(判定は `lib/access.ts`)。無効なセッションは API 401、画面は `/login?returnTo=&reason=session`(Cookie削除)。権限外 source の画面はホームへ。アプリロック: 有効なセッションで `kakeibo_active` が無効なら画面は `/login?returnTo=&reason=locked`、API は 401 `Locked`(セッションは残す)。通過した要求(prefetch 除く)で `kakeibo_active` を更新、`/login` を開くと削除 |
 | `lib/access.ts` | 純粋関数: 公開パス(`isPublicPath`、完全一致+`/`終わりの接頭辞)、`decideAccess`(middleware の判定。`active` でロック判定、`/settings/*` は `isAccountPath` で source 非依存)、`isLockExemptPath`(`/api/auth/logout`)、`refreshesActivity`、`homePath`、`safeReturnTo`/`postLoginPath`(returnTo 検証)、切替用の `sourceChoices`/`switchSourceHref` |
 | `lib/app-lock.ts` | アプリロックの定数(`APP_LOCK_IDLE_MS` = 30日。唯一の定義)とクライアント側の純粋関数(`isIdleExpired`、`visibilityAction`、`shouldPing`、`readLastActive`/`markAppActive`(`kakeibo_last_active`)、`lockedLoginPath`) |
@@ -72,6 +72,8 @@
 | `lib/passkey-flow.ts` | サーバー: GAS エラー → HTTP の固定エラー対応表、JSON 本文の読み取り、招待トークンの形式検査 |
 | `lib/passkey-client.ts` | クライアント: `/api/auth/*` への POST、固定文言のエラー表示、招待フラグメントの読み取り、アプリ内ブラウザー判定、チャレンジの鮮度 |
 | `lib/expense-identity.ts` | `isSameExpense()`: 両方に `rowId` があれば rowId 比較、なければ MessageId+日付+店舗+金額の従来比較(旧 localStorage キャッシュ互換) |
+| `lib/gestures.ts` | カレンダーの月送り判定 `swipeMonthDelta`(横50px以上かつ縦の1.5倍超) |
+| `lib/expense-edit.ts` | 詳細モーダルの未保存項目の判定(`changedFields` / `otherUnsavedFields`) |
 | `lib/expenses-proxy.ts` | プロキシ用の純粋関数: `isAllowedSource()`(省略/main/yahoo/yuki。レジストリと一致をテストで検査)、`WRITE_ACTIONS`(GAS と一致をテストで検査)、`parseGasList()`(配列以外は例外、GAS エラーは `GasResponseError`)、`gasErrorStatus()`、`toGasQuery`/`withGasAuth`/`toGasBody`(サーバー専用フィールドの除去と付与)、`redactSecret()`(複数の秘密を伏せる) |
 | `lib/session.ts` | サーバー用 v2 セッション(userId・epoch・sources(ホーム先頭)・amr)の発行 `createSession`(`amr=pk` のみ)と検証 `readSession`(`amr=pwd` は常に無効、v1 は無効)。Cookie 属性、定数時間比較 `constantTimeEqual` |
 | `lib/write-queue.ts` | クライアント書き込みの直列化。`postWrite()` が `/api/expenses` への POST(`keepalive`、45秒タイムアウト。時間切れは失敗確定ではない `WriteTimeoutError`)を1本の Promise チェーンで順に送る(失敗・時間切れでも次を送る)。未完了数の購読/取得と完了数、取得結果を適用してよいかの判定 `shouldApplyFetch()`、破棄後の動作 `fetchDiscardAction()` |

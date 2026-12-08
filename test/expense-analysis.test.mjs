@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aggregateExpenses, aggregateCategories, categoryExpensesByYear, searchExpenses, expenseCategories, normalizeExpenses } from '../lib/expense-analysis.ts';
+import { aggregateExpenses, aggregateCategories, categoryExpensesByYear, searchExpenses, expenseCategories, normalizeExpenses, isIncome, summarizeIncomeExpense, groupByMonth } from '../lib/expense-analysis.ts';
 
 const item = (date, amount, type = 'Expense', merchant = '架空 Shop', category = '') => ({ date, amount, type, merchant, category });
 const data = [item('2024/12/31', 1000, 'Income'), item('2025/02/01', 400), item('2025/02/28', 100, undefined), item('2025/03/01', 20, 'Other')];
@@ -109,4 +109,24 @@ test('normalizeExpenses: hand-edited cells are coerced, rows without a real date
   assert.equal(total.expense, 1700);
   assert.equal(total.income, 3000);
   assert.equal(searchExpenses(rows, { keyword: '7' }).items.length, 0, 'numeric merchant is searchable without TypeError');
+});
+
+test('7-3: one income/expense rule (only Type Income is income) shared by every view; month totals memoized', async () => {
+  assert.equal(isIncome({ type: 'Income' }), true);
+  for (const type of ['Expense', undefined, '', 'income']) assert.equal(isIncome({ type }), false, String(type));
+  const rows = [
+    { date: '2026/07/01', merchant: 'A', amount: 300, category: '', type: 'Income' },
+    { date: '2026/07/02', merchant: 'B', amount: 100, category: '' },
+    { date: '2026/06/30', merchant: 'C', amount: 50, category: '', type: 'Expense' },
+  ];
+  assert.deepEqual(summarizeIncomeExpense(rows), { income: 300, expense: 150, balance: 150 });
+  assert.deepEqual(Object.keys(groupByMonth(rows)).sort(), ['2026/06', '2026/07']);
+  const fs = await import('node:fs');
+  for (const view of ['components/Dashboard.tsx', 'components/CalendarView.tsx', 'components/ExpenseDetailModal.tsx']) {
+    const source = fs.readFileSync(new URL(`../${view}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /type [!=]== 'Income'/, `${view} decides income through isIncome`);
+  }
+  const dashboard = fs.readFileSync(new URL('../components/Dashboard.tsx', import.meta.url), 'utf8');
+  assert.match(dashboard, /const monthlyTotals = useMemo\(/);
+  assert.match(dashboard, /monthlyTotals\[month\]/);
 });
