@@ -24,8 +24,10 @@ function createSheet(name, rows, events) {
     },
     getLastRow: () => rows.length,
     getMaxColumns: () => 26,
+    getMaxRows: () => 1000,
     insertColumnsAfter: () => {},
     getRange: (row, column, numRows = 1, numColumns = 1) => ({
+      setNumberFormat: () => {},
       getValues: () => {
         events.push(`read:${name}`);
         return rows.slice(row - 1, row - 1 + numRows).map(r => r.slice(column - 1, column - 1 + numColumns));
@@ -118,7 +120,10 @@ function loadGas({ sheets = {}, lockAvailable = true, onLock, gmail } = {}) {
     },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: {
-      openById: () => ({ getSheetByName: (name) => sheetObjects[name] || null }),
+      openById: () => ({
+        getSheetByName: (name) => sheetObjects[name] || null,
+        insertSheet: (name) => (sheetObjects[name] = createSheet(name, [], events)),
+      }),
       flush: () => events.push('flush'),
     },
     UrlFetchApp: {},
@@ -539,4 +544,94 @@ test('trigger writes survive a cache invalidation failure', () => {
   cache.failRemoveAll = true;
   assert.doesNotThrow(() => gas.extractJcbEmails());
   assert.equal(sheets.Yahoo_Data.rows.length, 2);
+});
+
+// ---------------------------------------------------------------- 4-3 deleted mail rows stay deleted
+
+function rakutenGmail(messageId, body = '利用日: 2026/07/03\n利用先: SYNTH MART\n利用金額: 1,200円\n') {
+  const message = { getId: () => messageId, getSubject: () => 'カード利用のお知らせ', getPlainBody: () => body };
+  return { search: () => [{}], getMessagesForThreads: () => [[message]] };
+}
+
+test('an imported mail is recorded in Import_Log, so a row the user deleted is not imported again', () => {
+  const { gas, sheets } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Config: [['支払い先', '分類']] }, gmail: rakutenGmail('a1b2c3') });
+  gas.extractRakutenEmails();
+  assert.equal(sheets.Data.rows.length, 2);
+  assert.deepEqual(sheets.Import_Log.rows[0], ['source', 'id', 'processedAt']);
+  assert.deepEqual(sheets.Import_Log.rows.slice(1).map(r => [r[0], r[1]]), [['main', 'a1b2c3']]);
+
+  sheets.Data.rows.splice(1, 1); // the user deletes the imported row
+  gas.extractRakutenEmails(); // the mail is still within newer_than:5d
+  assert.equal(sheets.Data.rows.length, 1, 'the deleted row is not revived');
+  assert.equal(sheets.Import_Log.rows.length, 2, 'the id is logged once');
+});
+
+test('rows imported before Import_Log existed are logged on the next run (deleting them later does not revive them)', () => {
+  const yahooData = [[...DATA_HEADER], ['2026/07/03', 'TEST SHOP', 1234, '未分類', 'jcb-old', 'ts', 'Expense']];
+  const { gas, sheets } = loadGas({ sheets: { Yahoo_Data: yahooData, Yahoo_Config: [['支払い先', '分類']] }, gmail: jcbGmail('jcb-old') });
+  gas.extractJcbEmails();
+  assert.equal(sheets.Yahoo_Data.rows.length, 2, 'nothing added');
+  assert.deepEqual(sheets.Import_Log.rows.slice(1).map(r => [r[0], r[1]]), [['yahoo', 'jcb-old']]);
+  sheets.Yahoo_Data.rows.splice(1, 1);
+  gas.extractJcbEmails();
+  assert.equal(sheets.Yahoo_Data.rows.length, 1);
+});
+
+test('Import_Log entries are per source: an id logged for main never blocks yahoo (and the reverse)', () => {
+  const { gas, sheets } = loadGas({
+    sheets: {
+      Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']],
+      Import_Log: [['source', 'id', 'processedAt'], ['main', 'jcb-shared', 'ts']],
+    },
+    gmail: jcbGmail('jcb-shared'),
+  });
+  gas.extractJcbEmails();
+  assert.equal(sheets.Yahoo_Data.rows.length, 2, 'the main entry does not count for yahoo');
+  assert.deepEqual(sheets.Import_Log.rows.slice(1).map(r => [r[0], r[1]]), [['main', 'jcb-shared'], ['yahoo', 'jcb-shared']]);
+});
+
+test('Import_Log is created and written only inside the script lock; a busy run writes nothing', () => {
+  const ok = loadGas({ sheets: { Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']] }, gmail: jcbGmail('jcb-lock') });
+  ok.gas.extractJcbEmails();
+  const logWrites = ok.events.map((e, i) => [e, i]).filter(([e]) => e === 'write:Import_Log');
+  assert.ok(logWrites.length > 0);
+  for (const [, i] of logWrites) assert.ok(i > ok.events.indexOf('lock:acquired') && i < ok.events.indexOf('lock:released'));
+
+  const busy = loadGas({ sheets: { Yahoo_Data: [[...DATA_HEADER]], Yahoo_Config: [['支払い先', '分類']] }, gmail: jcbGmail('jcb-busy'), lockAvailable: false });
+  busy.gas.extractJcbEmails();
+  assert.equal(busy.sheets.Import_Log, undefined);
+});
+
+// ---------------------------------------------------------------- 7-5 mail parsing
+
+test('Rakuten mails: the tabular and the labelled formats are parsed; a mail without transactions adds nothing', () => {
+  const { gas } = loadGas();
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.parseEmailBody('2026/07/01 SYNTH STORE 1,500円'))), [
+    { date: '2026/07/01', merchant: 'SYNTH STORE', amount: 1500 },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.parseEmailBody('利用日: 2026/07/02\n利用先: SYNTH CAFE\n利用金額: 480円\n'))), [
+    { date: '2026/07/02', merchant: 'SYNTH CAFE', amount: 480 },
+  ]);
+  assert.equal(gas.parseEmailBody('ご利用ありがとうございます').length, 0);
+
+  const empty = loadGas({ sheets: { Data: [[...DATA_HEADER]], Config: [['支払い先', '分類']] }, gmail: rakutenGmail('nothing', 'お知らせのみ') });
+  empty.gas.extractRakutenEmails();
+  assert.equal(empty.sheets.Data.rows.length, 1);
+  assert.equal(empty.sheets.Import_Log, undefined, 'a mail that produced no rows is not logged (a later parser fix can still import it)');
+});
+
+test('JCB mails: date, amount and merchant are read; a mail missing a field is ignored', () => {
+  const { gas } = loadGas();
+  const body = '【ご利用日時(日本時間)】 2026/07/03 12:00\n【ご利用金額】 12,345円\n【ご利用先】 SYNTH SHOP\n';
+  assert.deepEqual(JSON.parse(JSON.stringify(gas.parseJcbBody(body))), [{ date: '2026/07/03', merchant: 'SYNTH SHOP', amount: 12345 }]);
+  assert.equal(gas.parseJcbBody('【ご利用金額】 100円\n【ご利用先】 X').length, 0);
+});
+
+test('a mail with several transactions imports all of them once; re-running adds nothing', () => {
+  const body = '2026/07/01 SYNTH A 100円\n2026/07/02 SYNTH B 200円\n';
+  const { gas, sheets } = loadGas({ sheets: { Data: [[...DATA_HEADER]], Config: [['支払い先', '分類'], ['synth b', 'カフェ']] }, gmail: rakutenGmail('multi', body) });
+  gas.extractRakutenEmails();
+  gas.extractRakutenEmails();
+  assert.deepEqual(sheets.Data.rows.slice(1).map(r => [r[1], r[2], r[3], r[4]]), [['SYNTH A', 100, '未分類', 'multi'], ['SYNTH B', 200, 'カフェ', 'multi']]);
+  assert.equal(sheets.Import_Log.rows.length, 2, 'one log row per mail');
 });

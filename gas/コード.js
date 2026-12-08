@@ -1844,18 +1844,78 @@ function appendImportedRows(sheet, rows, source, label) {
 }
 
 // Must be called while holding the script lock: skips rows whose MessageId is
-// already in the sheet (re-read here), assigns RowIds, clears the cache.
-function appendImportedRowsLocked(sheet, rows, source) {
+// already in the sheet (re-read here) or recorded in Import_Log for `source`
+// (imported before, then deleted by the user: IMPROVEMENTS 4-3), assigns
+// RowIds, records the ids in Import_Log, clears the cache.
+// `options.skipImportLog`: the caller keeps its own record (ingestEmail uses
+// Ingest_Log), so Import_Log is neither read nor written.
+function appendImportedRowsLocked(sheet, rows, source, options) {
   if (!sheet || rows.length === 0) return 0;
+  const useLog = !(options && options.skipImportLog);
   const existingIds = getExistingMessageIds(sheet);
+  const log = useLog ? readImportLog(source) : null;
   const newRows = rows
-    .filter(row => !existingIds.has(row[4]))
+    .filter(row => !existingIds.has(row[4]) && !(log && log.ids.has(String(row[4]))))
     .map(row => row.slice(0, ROW_ID_COLUMN - 1).concat([newRowId()]));
+  if (log) {
+    // New rows, plus ids already in the sheet but not yet logged (rows imported
+    // before Import_Log existed), so deleting them later does not revive them.
+    // Ids only in the log (deleted rows) are already recorded.
+    recordImportedIds(log, source, rows.map(row => row[4]));
+  }
   if (newRows.length === 0) return 0;
   ensureRowIdColumn(sheet);
   sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, newRows[0].length).setValues(newRows);
   clearCache(source);
   return newRows.length;
+}
+
+// --- Import_Log: ids of mails / fixed costs already turned into rows (IMPROVEMENTS 4-3) ---
+// Columns: source, id, processedAt. One row per (source, id): an id is looked
+// up only among the rows of its own source, so main / yahoo / yuki never
+// affect each other. The sheet is created on first use (inside the script
+// lock). Rows are only appended; deleting a log row lets the next import of
+// that mail (or the next fixed cost run) add it again.
+const IMPORT_LOG_SHEET_NAME = 'Import_Log';
+const IMPORT_LOG_HEADERS = Object.freeze(['source', 'id', 'processedAt']);
+
+// Must be called while holding the script lock. Returns {sheet, ids: Set of
+// id strings of `source`}; creates the sheet with its header when missing.
+function readImportLog(source) {
+  getSourceConfig(source);
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  let sheet = ss.getSheetByName(IMPORT_LOG_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(IMPORT_LOG_SHEET_NAME);
+    // Column B as plain text: an all-digit mail id must not become a number
+    sheet.getRange(1, 2, sheet.getMaxRows(), 1).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, IMPORT_LOG_HEADERS.length).setValues([IMPORT_LOG_HEADERS.slice()]);
+    console.log(`${IMPORT_LOG_SHEET_NAME} created.`);
+  }
+  const ids = new Set();
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, 2).getValues().forEach(row => {
+      if (row[0] === source && row[1] !== '' && row[1] !== null) ids.add(String(row[1]));
+    });
+  }
+  return {sheet: sheet, ids: ids};
+}
+
+// Must be called while holding the script lock. Appends the ids that `log`
+// does not hold yet (each once) and adds them to log.ids.
+function recordImportedIds(log, source, ids) {
+  const now = new Date();
+  const rows = [];
+  ids.forEach(id => {
+    const key = String(id === undefined || id === null ? '' : id);
+    if (!key || log.ids.has(key)) return;
+    log.ids.add(key);
+    rows.push([source, key, now]);
+  });
+  if (rows.length === 0) return 0;
+  log.sheet.getRange(log.sheet.getLastRow() + 1, 1, rows.length, IMPORT_LOG_HEADERS.length).setValues(rows);
+  return rows.length;
 }
 
 function determineCategory(merchant, categoryMap) {
@@ -2118,7 +2178,7 @@ function writeIngestedMessage(request, items) {
     const rows = items.map(item => [
       item.date, item.merchant, item.amount, determineCategory(item.merchant, categoryMap), messageId, now, 'Expense'
     ]);
-    added = appendImportedRowsLocked(dataSheet, rows, request.source);
+    added = appendImportedRowsLocked(dataSheet, rows, request.source, {skipImportLog: true}); // Ingest_Log is its record
   }
   const result = items.length === 0 ? 'noItems' : 'added';
   logSheet.appendRow([

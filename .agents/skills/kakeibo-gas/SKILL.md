@@ -220,6 +220,10 @@ Report content:
 - Rakuten card emails go to `Data`.
 - Vpass / Olive emails go to `Yahoo_Data`.
 - JCB shopping notification emails from `mail@qa.jcb.co.jp` go to `Yahoo_Data`.
+- Dedupe (`appendImportedRowsLocked`): MessageId in column E of the target sheet OR recorded for the same source in
+  `Import_Log` (source, id, processedAt; created on first use under the lock). Every id that became a row is
+  logged, so a row the user deleted is not re-imported (IMPROVEMENTS 4-3). Fixed costs log their uniqueId there too.
+  `ingestEmail` passes `{skipImportLog: true}` (its record is `Ingest_Log`).
 
 Vpass (三井住友カード / Olive, `statement@vpass.ne.jp`) parser: `parseVpassEmail(body)` = the 2025-03+ format
 (`parseVpassBody`, pure: "ご利用日時：" blocks, any line layout, `|` / tag leftovers / NBSP / full-width spaces and

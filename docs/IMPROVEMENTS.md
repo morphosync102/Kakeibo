@@ -152,7 +152,8 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
 - 方針: `cache.put` を try/catch、またはチャンク分割(`putAll`)。プロキシは配列以外をキャッシュしない。
 - GASデプロイ: **必要**。
 
-#### 4-3. 削除したカード明細がメール取込で復活する
+#### 4-3. 削除したカード明細がメール取込で復活する ✅ 対応済み (2026-12-09)
+- 対応 (2026-12-09): 明細にしたメールIDを `Import_Log`(source, id, processedAt。初回に自動作成)へ記録し、取込は列Eと同じ source の記録の両方で重複判定。導入前の行は次回の取込でIDだけ記録。`ingestEmail` は従来どおり `Ingest_Log`。
 - 対象: `extract*Emails`(`newer_than:5d` + Data シートの MessageId 有無で重複判定)。
 - 方針: 処理済み MessageId を明細とは別に記録(Gmail ラベル or Processed シート)。
 - GASデプロイ: **必要**。

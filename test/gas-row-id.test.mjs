@@ -32,10 +32,12 @@ function createSheet(name, rows, events, maxColumns = 26) {
     },
     getLastRow: () => rows.length,
     getMaxColumns: () => sheet.maxColumns,
+    getMaxRows: () => 1000,
     insertColumnsAfter: (after, count) => { events.push(`insertColumns:${name}:${after}:${count}`); sheet.maxColumns += count; },
     getRange: (row, column, numRows = 1, numColumns = 1) => {
       if (column + numColumns - 1 > sheet.maxColumns) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
       return {
+        setNumberFormat: () => {},
         getValues: () => rows.slice(row - 1, row - 1 + numRows)
           .map(r => Array.from({ length: numColumns }, (_, i) => (r[column - 1 + i] === undefined ? '' : r[column - 1 + i]))),
         setValue: (value) => {
@@ -94,7 +96,13 @@ function loadGas({ sheets = {}, gmail, maxColumns = {}, lockAvailable = true } =
     GmailApp: gmail || { search: () => [], getMessagesForThreads: () => [] },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key === 'SHEET_ID' ? 'sheet-id' : undefined) }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (name) => sheetObjects[name] || null }), flush: () => {} },
+    SpreadsheetApp: {
+      openById: () => ({
+        getSheetByName: (name) => sheetObjects[name] || null,
+        insertSheet: (name) => (sheetObjects[name] = createSheet(name, [], events, maxColumns[name])),
+      }),
+      flush: () => {},
+    },
     UrlFetchApp: {},
     Utilities: {
       getUuid: () => { uuidCount += 1; return randomUUID(); },

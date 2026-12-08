@@ -19,8 +19,10 @@ function createSheet(name, rows, events) {
     getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
     getLastRow: () => rows.length,
     getMaxColumns: () => 26,
+    getMaxRows: () => 1000,
     insertColumnsAfter: () => {},
     getRange: (row, column, numRows = 1, numColumns = 1) => ({
+      setNumberFormat: () => {},
       getValues: () => rows.slice(row - 1, row - 1 + numRows).map(r => r.slice(column - 1, column - 1 + numColumns)),
       getValue: () => (rows[row - 1] || [])[column - 1],
       setValue: (value) => { events.push(`write:${name}`); rows[row - 1][column - 1] = value; },
@@ -86,7 +88,13 @@ function loadGas({ yahooData = [[...DATA_HEADER]], config = [['支払い先', '�
     GmailApp: gmail || gmailWith([]),
     PropertiesService: { getScriptProperties: () => ({ getProperty: key => (key === 'SHEET_ID' ? 'synthetic-sheet-id' : null) }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: name => sheets[name] || null }), flush: () => events.push('flush') },
+    SpreadsheetApp: {
+      openById: () => ({
+        getSheetByName: name => sheets[name] || null,
+        insertSheet: name => (sheets[name] = createSheet(name, [], events)),
+      }),
+      flush: () => events.push('flush'),
+    },
     UrlFetchApp: {},
     Utilities: {
       getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
