@@ -260,6 +260,7 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
 - 7-3. 収入/支出判定が3か所に重複、月カード集計が未メモ化。`lib/expense-analysis` に集約。
   ✅ 対応済み (2026-12-09): `isIncome` / `summarizeIncomeExpense` / `groupByMonth` に集約し、ダッシュボードの月カード集計を `useMemo`(`monthlyTotals`)。
 - 7-4. アクセシビリティ: `lang="en"`、拡大禁止、アイコンボタンの `aria-label`、クリック可能 `div`、label 未紐付け。
+  ✅ 対応済み (2026-12-09): `lang="ja"`、拡大禁止を削除(`maximumScale`/`userScalable`)、アイコンボタンに `aria-label`、明細行・日付セルを `button` に、label を `htmlFor`/`aria-label` で紐付け、固定費追加の金額を画面でも検証(`test/accessibility.test.mjs`)。
 - 7-5. テスト空白: deleteFixedCost、メール取込(パース・重複判定)、processFixedCosts、source 検証。
 
 ## 設計レビュー (2026-11-07)

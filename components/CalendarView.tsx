@@ -179,13 +179,13 @@ export default function CalendarView({ source }: CalendarViewProps) {
                     {/* Header */}
                     <header className={clsx("px-6 py-4 z-10 border-b space-y-3", headerBg)}>
                         <div className="flex justify-between items-center">
-                            <button onClick={(e) => { e.stopPropagation(); prevMonth(); }} className={clsx("p-2 rounded-full", isDarkMode ? "hover:bg-slate-800" : "hover:bg-gray-100")}>
+                            <button aria-label="前の月" onClick={(e) => { e.stopPropagation(); prevMonth(); }} className={clsx("p-2 rounded-full", isDarkMode ? "hover:bg-slate-800" : "hover:bg-gray-100")}>
                                 <ChevronLeft size={24} className={subTextColor} />
                             </button>
                             <h1 className={clsx("text-lg font-bold", textColor)}>
                                 {format(currentDate, 'yyyy年 M月', { locale: ja })}
                             </h1>
-                            <button onClick={(e) => { e.stopPropagation(); nextMonth(); }} className={clsx("p-2 rounded-full", isDarkMode ? "hover:bg-slate-800" : "hover:bg-gray-100")}>
+                            <button aria-label="次の月" onClick={(e) => { e.stopPropagation(); nextMonth(); }} className={clsx("p-2 rounded-full", isDarkMode ? "hover:bg-slate-800" : "hover:bg-gray-100")}>
                                 <ChevronRight size={24} className={subTextColor} />
                             </button>
                         </div>
@@ -234,7 +234,9 @@ export default function CalendarView({ source }: CalendarViewProps) {
                             const isSelected = format(day, 'yyyy/MM/dd') === format(currentDate, 'yyyy/MM/dd');
 
                             return (
-                                <div
+                                <button
+                                    type="button"
+                                    aria-pressed={isSelected}
                                     key={day.toISOString()}
                                     onClick={() => setCurrentDate(day)}
                                     className={clsx(
@@ -245,37 +247,37 @@ export default function CalendarView({ source }: CalendarViewProps) {
                                             : (isDarkMode ? "hover:bg-slate-900" : "hover:bg-gray-50"),
                                     )}
                                 >
-                                    <div className={clsx(
-                                        "text-xs mb-0.5 font-medium",
+                                    <span className={clsx(
+                                        "block text-xs mb-0.5 font-medium",
                                         isTodayDate ? clsx(accent.todayText, "font-bold") : (isDarkMode ? "text-gray-300" : "text-gray-700")
                                     )}>
                                         {format(day, 'd')}
-                                    </div>
+                                    </span>
 
-                                    <div className="flex flex-col gap-0.5 w-full px-0.5">
+                                    <span className="flex flex-col gap-0.5 w-full px-0.5">
                                         {incomeSum > 0 && (
-                                            <div className={clsx(
-                                                "text-[9px] font-bold px-1 rounded-sm text-center truncate",
+                                            <span className={clsx(
+                                                "block text-[9px] font-bold px-1 rounded-sm text-center truncate",
                                                 isSelected ? "bg-emerald-100 text-emerald-700" : "text-emerald-600 bg-emerald-50/50"
                                             )}>
                                                 ¥{incomeSum.toLocaleString()}
-                                            </div>
+                                            </span>
                                         )}
                                         {expenseSum > 0 && (
-                                            <div className={clsx(
-                                                "text-[9px] font-bold px-1 rounded-sm text-center truncate",
+                                            <span className={clsx(
+                                                "block text-[9px] font-bold px-1 rounded-sm text-center truncate",
                                                 isSelected ? (isDarkMode ? "bg-red-900/40 text-red-300" : "bg-red-100 text-red-700") : (isDarkMode ? "text-gray-500" : "text-gray-600")
                                             )}>
                                                 ¥{expenseSum.toLocaleString()}
-                                            </div>
+                                            </span>
                                         )}
-                                    </div>
+                                    </span>
 
                                     {/* Dot indicator for today */}
                                     {isTodayDate && !isSelected && (
-                                        <div className={clsx("absolute top-1 right-1 w-1 h-1 rounded-full", accent.todayDot)} />
+                                        <span className={clsx("absolute top-1 right-1 w-1 h-1 rounded-full", accent.todayDot)} />
                                     )}
-                                </div>
+                                </button>
                             );
                         })}
                     </div>
@@ -296,13 +298,14 @@ export default function CalendarView({ source }: CalendarViewProps) {
                         ) : (
                             <div className="space-y-3">
                                 {selectedDayExpenses.map((item, index) => (
-                                    <div
+                                    <button
+                                        type="button"
                                         key={`${item.id}-${index}`}
                                         onClick={() => setSelectedExpense(item)}
-                                        className={clsx("p-4 rounded-xl shadow-sm border flex justify-between items-center cursor-pointer transition-transform active:scale-[0.99]", cardBg)}
+                                        className={clsx("w-full text-left p-4 rounded-xl shadow-sm border flex justify-between items-center cursor-pointer transition-transform active:scale-[0.99]", cardBg)}
                                     >
-                                        <div className="flex-1 min-w-0 mr-2">
-                                            <div className={clsx("font-medium truncate", textColor)}>{item.merchant}</div>
+                                        <span className="flex-1 min-w-0 mr-2">
+                                            <span className={clsx("block font-medium truncate", textColor)}>{item.merchant}</span>
                                             <span className={clsx(
                                                 "inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap",
                                                 isIncome(item)
@@ -311,16 +314,16 @@ export default function CalendarView({ source }: CalendarViewProps) {
                                             )}>
                                                 {item.category || '未分類'}
                                             </span>
-                                        </div>
-                                        <div className={clsx(
-                                            "text-lg font-bold whitespace-nowrap shrink-0",
+                                        </span>
+                                        <span className={clsx(
+                                            "block text-lg font-bold whitespace-nowrap shrink-0",
                                             isIncome(item)
                                                 ? (isDarkMode ? "text-emerald-400" : "text-emerald-600")
                                                 : (isDarkMode ? "text-gray-100" : "text-gray-900")
                                         )}>
                                             {isIncome(item) ? '+' : ''}¥{item.amount.toLocaleString()}
-                                        </div>
-                                    </div>
+                                        </span>
+                                    </button>
                                 ))}
 
                                 {selectedDayExpenses.length === 0 && (

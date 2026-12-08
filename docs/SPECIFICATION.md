@@ -42,6 +42,11 @@ UIのsourceレジストリは`lib/sources.ts`(id・ラベル・画面ルート�
 全画面は同じコンポーネントに`source`を必ず渡します(`main`も明示し、未指定時に`main`とみなす既定値はありません)。
 一覧取得(`/api/expenses?source=...`)・書き込みも常に`source`を送ります。
 
+### アクセシビリティ(2026-12-09)
+
+- `<html lang="ja">`。ピンチによる拡大を禁止しません(viewportに`maximumScale`・`userScalable`を指定しない)。`viewportFit: "cover"`で、上部はヘッダーの`safe-area-top`、下部は各画面の下余白(`7rem + env(safe-area-inset-bottom)`)で下部ナビ・ホームインジケータを避けます。
+- アイコンだけのボタンには`aria-label`を付け、押せる明細行・カレンダーの日付は`button`要素にします。入力欄は`label`の`htmlFor`か`aria-label`で名前を持ちます。
+
 ### テーマ
 
 | source | 配色 | アクセント | 背景・ステータスバー | PWA |

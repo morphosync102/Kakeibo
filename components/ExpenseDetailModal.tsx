@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { toast } from 'sonner';
@@ -37,6 +37,7 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
     // The field whose save was tapped once while other fields had unsaved edits
     const [confirmingDiscard, setConfirmingDiscard] = useState<EditField | null>(null);
     const dialogRef = useRef<HTMLDivElement>(null);
+    const fieldId = useId();
     const closeRef = useRef(onClose);
     useEffect(() => { closeRef.current = onClose; }, [onClose]);
 
@@ -262,8 +263,9 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
 
                     {/* Date Editor */}
                     <div className="space-y-2">
-                        <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">日付変更</label>
+                        <label htmlFor={`${fieldId}-date`} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">日付変更</label>
                         <input
+                            id={`${fieldId}-date`}
                             type="date"
                             value={selectedDate}
                             onChange={(e) => { setSelectedDate(e.target.value); onEdit(); }}
@@ -287,10 +289,11 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
 
                     {/* Amount Editor */}
                     <div className="space-y-2">
-                        <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">金額変更</label>
+                        <label htmlFor={`${fieldId}-amount`} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">金額変更</label>
                         <div className="relative">
                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">¥</span>
                             <input
+                                id={`${fieldId}-amount`}
                                 type="number"
                                 inputMode="numeric"
                                 value={selectedAmount}
@@ -316,9 +319,10 @@ export default function ExpenseDetailModal({ isOpen, onClose, expense, source, o
 
                     {/* Category Selector */}
                     <div className="space-y-2">
-                        <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">カテゴリ変更</label>
+                        <label htmlFor={`${fieldId}-category`} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">カテゴリ変更</label>
                         <div className="relative">
                             <select
+                                id={`${fieldId}-category`}
                                 value={selectedCategory}
                                 onChange={(e) => { setSelectedCategory(e.target.value); setConfirmingCategory(false); onEdit(); }}
                                 className="w-full text-base p-3 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl appearance-none focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white"

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import BottomNav from '@/components/BottomNav';
 import SourceSwitcher from '@/components/SourceSwitcher';
 import { logout } from '@/lib/client-session';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useId } from 'react';
 import { clsx } from 'clsx';
 import { PlusCircle, RefreshCw, Check } from 'lucide-react';
 import { format } from 'date-fns';
@@ -181,6 +181,7 @@ export default function ManageView({ source }: ManageViewProps) {
                                 <div className="flex gap-2">
                                     <input
                                         type="date"
+                                        aria-label="日付"
                                         value={formData.date}
                                         onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                                         className={clsx("border rounded-lg p-3 text-sm flex-1 outline-none focus:ring-2", accent.focusRing,
@@ -188,6 +189,7 @@ export default function ManageView({ source }: ManageViewProps) {
                                         )}
                                     />
                                     <select
+                                        aria-label="カテゴリ"
                                         value={formData.category}
                                         onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                                         className={clsx("flex-1 border rounded-lg p-3 text-sm outline-none focus:ring-2", accent.focusRing,
@@ -202,7 +204,8 @@ export default function ManageView({ source }: ManageViewProps) {
 
                                 <input
                                     type="text"
-                                    placeholder={formData.type === 'Income' ? "内容 (任意)" : "内容 (任意)"}
+                                    aria-label="内容"
+                                    placeholder="内容 (任意)"
                                     value={formData.merchant}
                                     onChange={(e) => setFormData({ ...formData, merchant: e.target.value })}
                                     className={clsx("w-full border rounded-lg p-3 text-sm outline-none focus:ring-2", accent.focusRing,
@@ -214,6 +217,7 @@ export default function ManageView({ source }: ManageViewProps) {
                                     <span className="absolute left-3 top-3 text-gray-400 text-sm">¥</span>
                                     <input
                                         type="number"
+                                        aria-label="金額"
                                         placeholder="金額"
                                         value={formData.amount}
                                         onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
@@ -289,6 +293,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
     const [isLoading, setIsLoading] = useState(false);
     const [isAdding, setIsAdding] = useState(false);
     const [showForm, setShowForm] = useState(false);
+    const fieldId = useId();
     const [confirmingDeleteId, setConfirmingDeleteId] = useState<number | null>(null);
 
     // New Item Form State
@@ -331,8 +336,13 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
     }, [fetchFixedCosts]);
 
     const handleAdd = async () => {
-        if (!newItem.name || !newItem.amount) {
+        if (!newItem.name.trim() || !newItem.amount) {
             toast.error('名前と金額を入力してください');
+            return;
+        }
+        const amount = Number(newItem.amount);
+        if (!isFinite(amount) || amount <= 0) {
+            toast.error('正しい金額を入力してください'); // GAS refuses it too (Invalid amount)
             return;
         }
         setIsAdding(true);
@@ -409,7 +419,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
             <div className={clsx("p-4 rounded-2xl shadow-sm border min-h-[100px]", cardBg)}>
                 <div className="flex justify-between items-center mb-4">
                     <h3 className={clsx("font-bold", textColor)}>登録済みの定期設定</h3>
-                    <button onClick={() => fetchFixedCosts(true)} className={clsx("p-1 rounded-full", isDarkMode ? "hover:bg-slate-800 text-gray-400" : "hover:bg-gray-50 text-gray-400")}>
+                    <button aria-label="固定費を再取得" onClick={() => fetchFixedCosts(true)} className={clsx("p-1 rounded-full", isDarkMode ? "hover:bg-slate-800 text-gray-400" : "hover:bg-gray-50 text-gray-400")}>
                         <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
                     </button>
                 </div>
@@ -497,8 +507,9 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
 
                         <div className="flex gap-2">
                             <div className="flex-1">
-                                <label className="text-[10px] text-gray-400 ml-1">日付</label>
+                                <label htmlFor={`${fieldId}-day`} className="text-[10px] text-gray-400 ml-1">日付</label>
                                 <select
+                                    id={`${fieldId}-day`}
                                     value={newItem.day}
                                     onChange={(e) => setNewItem({ ...newItem, day: e.target.value })}
                                     className={clsx("w-full border rounded-lg p-2 text-sm outline-none", isDarkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-gray-50 border-gray-200")}
@@ -507,8 +518,9 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
                                 </select>
                             </div>
                             <div className="flex-[2]">
-                                <label className="text-[10px] text-gray-400 ml-1">カテゴリ</label>
+                                <label htmlFor={`${fieldId}-category`} className="text-[10px] text-gray-400 ml-1">カテゴリ</label>
                                 <select
+                                    id={`${fieldId}-category`}
                                     value={newItem.category}
                                     onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
                                     className={clsx("w-full border rounded-lg p-2 text-sm outline-none", isDarkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-gray-50 border-gray-200")}
@@ -522,6 +534,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
 
                         <input
                             type="text"
+                            aria-label="名前"
                             placeholder="名前 (例: 家賃)"
                             value={newItem.name}
                             onChange={(e) => setNewItem({ ...newItem, name: e.target.value })}
@@ -532,6 +545,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
 
                         <input
                             type="number"
+                            aria-label="金額"
                             placeholder="金額"
                             value={newItem.amount}
                             onChange={(e) => setNewItem({ ...newItem, amount: e.target.value })}

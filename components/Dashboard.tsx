@@ -172,6 +172,7 @@ export default function Dashboard({ source }: DashboardProps) {
                 </h1>
                 <button
                     onClick={refresh}
+                    aria-label="再取得"
                     className={clsx("p-2 rounded-full transition-colors", isDarkMode ? "hover:bg-slate-800 active:bg-slate-700" : "hover:bg-gray-100 active:bg-gray-200")}
                     disabled={loading}
                 >
@@ -352,17 +353,18 @@ export default function Dashboard({ source }: DashboardProps) {
                 ) : (
                     <div className="space-y-3">
                         {filteredViewData.map((item, index) => (
-                            <div
+                            <button
+                                type="button"
                                 key={`${item.id}-${index}`}
                                 onClick={() => setSelectedExpense(item)}
                                 className={clsx(
-                                    "p-4 rounded-xl shadow-sm border flex justify-between items-center cursor-pointer transition-transform active:scale-[0.99]",
+                                    "w-full text-left p-4 rounded-xl shadow-sm border flex justify-between items-center cursor-pointer transition-transform active:scale-[0.99]",
                                     cardBgColor
                                 )}
                             >
-                                <div>
-                                    <div className="text-xs text-gray-400 mb-0.5">{format(new Date(item.date), 'M/d (EEE)')}</div>
-                                    <div className={clsx("font-medium line-clamp-1", isDarkMode ? "text-gray-200" : "text-gray-800")}>{item.merchant}</div>
+                                <span className="block">
+                                    <span className="block text-xs text-gray-400 mb-0.5">{format(new Date(item.date), 'M/d (EEE)')}</span>
+                                    <span className={clsx("block font-medium line-clamp-1", isDarkMode ? "text-gray-200" : "text-gray-800")}>{item.merchant}</span>
                                     <span className={clsx(
                                         "inline-block mt-1 text-[10px] px-2 py-0.5 rounded-full",
                                         isIncome(item)
@@ -371,18 +373,18 @@ export default function Dashboard({ source }: DashboardProps) {
                                     )}>
                                         {item.category || '未分類'}
                                     </span>
-                                </div>
-                                <div className="flex items-center gap-3">
-                                    <div className={clsx(
-                                        "text-lg font-bold",
+                                </span>
+                                <span className="flex items-center gap-3">
+                                    <span className={clsx(
+                                        "block text-lg font-bold",
                                         isIncome(item)
                                             ? (isDarkMode ? "text-emerald-400" : "text-emerald-600")
                                             : (isDarkMode ? "text-gray-100" : "text-gray-900")
                                     )}>
                                         {isIncome(item) ? '+' : ''}¥{item.amount.toLocaleString()}
-                                    </div>
-                                </div>
-                            </div>
+                                    </span>
+                                </span>
+                            </button>
                         ))}
 
                         {filteredViewData.length === 0 && (
