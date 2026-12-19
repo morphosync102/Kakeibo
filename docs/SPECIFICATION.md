@@ -44,7 +44,7 @@ UIのsourceレジストリは`lib/sources.ts`(id・ラベル・画面ルート�
 
 ### アクセシビリティ(2026-12-09)
 
-- `<html lang="ja">`。ピンチによる拡大を禁止しません(viewportに`maximumScale`・`userScalable`を指定しない)。`viewportFit: "cover"`で、上部はヘッダーの`safe-area-top`、下部は各画面の下余白(`7rem + env(safe-area-inset-bottom)`)で下部ナビ・ホームインジケータを避けます。
+- `<html lang="ja">`。拡大・縮小を禁止します(2026-12-19 本人の希望。操作中に意図せず拡大して操作しにくいため): viewportに`maximumScale: 1`・`minimumScale: 1`・`userScalable: false`、`html`/`body`に`touch-action: manipulation`(ダブルタップの拡大を止める)、`components/ZoomGuard.tsx`がiOSのピンチ(`gesturestart`/`gesturechange`/`gestureend`と2本指の`touchmove`)を止める。1本指のスクロールとスワイプは止めない。`viewportFit: "cover"`で、上部はヘッダーの`safe-area-top`、下部は各画面の下余白(`7rem + env(safe-area-inset-bottom)`)で下部ナビ・ホームインジケータを避けます。
 - アイコンだけのボタンには`aria-label`を付け、押せる明細行・カレンダーの日付は`button`要素にします。入力欄は`label`の`htmlFor`か`aria-label`で名前を持ちます。
 
 ### テーマ

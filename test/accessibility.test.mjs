@@ -20,10 +20,11 @@ const tsxFiles = () => {
   return files;
 };
 
-test('the document is Japanese and zoom is not disabled', () => {
+test('the document is Japanese', () => {
   const layout = read('app/layout.tsx');
   assert.match(layout, /<html lang="ja">/);
-  assert.doesNotMatch(layout, /userScalable|maximumScale/);
+  // Zoom is disabled on purpose since 2026-12-19 (user request: accidental zoom while
+  // operating). See test/ui-polish.test.mjs "no zoom" and SPECIFICATION.
 });
 
 test('no clickable div: every onClick sits on a button (or link)', () => {

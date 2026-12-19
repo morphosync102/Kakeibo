@@ -80,3 +80,16 @@ test('6-6: iPhone safe areas: viewport-fit cover, defined utilities, bottom padd
     assert.doesNotMatch(source, /py-4 [^"]*safe-area-top/, `${view}: py-4 would fight safe-area-top`);
   }
 });
+
+test('no zoom: viewport fixes the scale and pinch / double-tap are blocked (2026-12-19)', () => {
+  const layout = read('app/layout.tsx');
+  assert.match(layout, /maximumScale: 1,/);
+  assert.match(layout, /minimumScale: 1,/);
+  assert.match(layout, /userScalable: false,/);
+  assert.match(layout, /<ZoomGuard \/>/);
+  assert.match(read('app/globals.css'), /touch-action: manipulation;/);
+  const guard = read('components/ZoomGuard.tsx');
+  for (const ev of ['gesturestart', 'gesturechange', 'touchmove']) assert.match(guard, new RegExp(`'${ev}'`), ev);
+  assert.match(guard, /e\.touches\.length > 1/, 'only multi-finger moves are blocked, so swipes still work');
+  assert.match(guard, /passive: false/);
+});

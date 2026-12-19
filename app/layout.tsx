@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import AppLockGuard from "@/components/AppLockGuard";
+import ZoomGuard from "@/components/ZoomGuard";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -17,6 +18,11 @@ const geistMono = Geist_Mono({
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // No pinch / double-tap / input-focus zoom (2026-12-19, user request). iOS Safari
+  // ignores userScalable for pinch, so ZoomGuard also blocks the gesture events.
+  maximumScale: 1,
+  minimumScale: 1,
+  userScalable: false,
   // Draw under the notch / home indicator; screens pad with env(safe-area-inset-*) (6-6)
   viewportFit: "cover",
   themeColor: "#ffffff",
@@ -47,6 +53,7 @@ export default function RootLayout({
       >
         {children}
         <AppLockGuard />
+        <ZoomGuard />
         <Toaster richColors position="top-center" />
       </body>
     </html>

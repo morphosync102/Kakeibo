@@ -267,6 +267,7 @@ GAS・API層と画面層を分けてコード調査した結果。優先度は�
   ✅ 対応済み (2026-12-09): `isIncome` / `summarizeIncomeExpense` / `groupByMonth` に集約し、ダッシュボードの月カード集計を `useMemo`(`monthlyTotals`)。
 - 7-4. アクセシビリティ: `lang="en"`、拡大禁止、アイコンボタンの `aria-label`、クリック可能 `div`、label 未紐付け。
   ✅ 対応済み (2026-12-09): `lang="ja"`、拡大禁止を削除(`maximumScale`/`userScalable`)、アイコンボタンに `aria-label`、明細行・日付セルを `button` に、label を `htmlFor`/`aria-label` で紐付け、固定費追加の金額を画面でも検証(`test/accessibility.test.mjs`)。
+  - 2026-12-19: 拡大禁止は本人の希望で戻した(操作中に意図せず拡大して操作しにくいため)。仕様は `docs/SPECIFICATION.md`、テストは `test/ui-polish.test.mjs` の "no zoom"。
 - 7-5. テスト空白: deleteFixedCost、メール取込(パース・重複判定)、processFixedCosts、source 検証。
   ✅ 対応済み (2026-12-09): `test/gas-write-safety.test.mjs` に楽天・JCB のパース、複数明細メール、取込の重複判定と `Import_Log`、
   固定費(月末丸め・補完・削除行・source 分離・不正な日)、入力検証を追加。deleteFixedCost と source 検証は既存テスト(同ファイル)で網羅。
