@@ -1740,8 +1740,10 @@ function parseVpassBodyDetailed(body) {
 const VPASS_REIMPORT_TIME_BUDGET_MS = 270 * 1000;
 const GMAIL_MESSAGE_ID_PATTERN = /^[0-9a-f]{10,24}$/i;
 
+// True for a row that came from a mail: a Gmail id (main / yahoo imports) or
+// the gm_ id of an ingestEmail row (yuki). Never treated as hand-entered.
 function isMailMessageId(id) {
-  return typeof id === 'string' && GMAIL_MESSAGE_ID_PATTERN.test(id);
+  return typeof id === 'string' && (GMAIL_MESSAGE_ID_PATTERN.test(id) || id.indexOf(INGEST_MESSAGE_ID_PREFIX) === 0);
 }
 
 function vpassMatchKey(date, amount) {
@@ -2242,7 +2244,7 @@ function isLineWebhookPayload(params) {
 const INGEST_SOURCES = Object.freeze(['yuki']);
 const INGEST_PARSERS = Object.freeze({rakuten: parseEmailBody, vpass: parseVpassEmail, jcb: parseJcbBody});
 const INGEST_LOG_SHEET_NAME = 'Ingest_Log';
-const INGEST_LOG_HEADERS = Object.freeze(['id', 'source', 'receivedAt', 'processedAt', 'result', 'parsed', 'added', 'workerVersion']);
+const INGEST_LOG_HEADERS = Object.freeze(['id', 'source', 'receivedAt', 'processedAt', 'result', 'parsed', 'added', 'workerVersion', 'matchedRowIds']);
 const INGEST_ID_PATTERN = /^[0-9a-f]{64}$/;
 const INGEST_MESSAGE_ID_PREFIX = 'gm_'; // column E: gm_ + the first 32 hex digits of the id
 const INGEST_MAX_PART_CHARS = 200000; // text and html, each
@@ -2261,6 +2263,10 @@ function getIngestParserPropertyKey(source) {
 
 function getIngestSubjectPropertyKey(source) {
   return `INGEST_SUBJECT_INCLUDES_${source.toUpperCase()}`;
+}
+
+function getIngestManualMatchPropertyKey(source) {
+  return `INGEST_MANUAL_MATCH_UNTIL_${source.toUpperCase()}`;
 }
 
 // The parser function configured for the source, or null (unset / unknown)
@@ -2399,6 +2405,65 @@ function findIngestLogEntry(sheet, id) {
   return index === -1 ? null : {row: index + 2, result: values[index][width - 1]};
 }
 
+// --- ingestEmail: transactions already entered by hand (IMPROVEMENTS 8-4, design §10.4) ---
+// Off by default. While Script Property INGEST_MANUAL_MATCH_UNTIL_<SOURCE>
+// holds a date (YYYY/MM/DD), a transaction dated on or before it is not added
+// when an unused hand-entered row matches. Meant for the days around the start
+// of the import and for re-importing past mails; a different purchase of the
+// same day and amount would be skipped too, hence the end date. Same rule as
+// the Vpass re-import: a row not from a mail, not Income, same date and
+// amount, merchant ignored, one to one. Each mail is a separate request, so
+// the RowIds of the used rows are kept in Ingest_Log (matchedRowIds); rows
+// without a RowId are never matched.
+
+// The configured last date, or null (unset or not a real YYYY/MM/DD: off)
+function readIngestManualMatchUntil(source) {
+  const value = PropertiesService.getScriptProperties().getProperty(getIngestManualMatchPropertyKey(source));
+  return typeof value === 'string' && normalizeTransactionDate(value) === value ? value : null;
+}
+
+function readUsedManualRowIds(logSheet) {
+  const used = new Set();
+  const column = INGEST_LOG_HEADERS.indexOf('matchedRowIds') + 1;
+  const lastRow = logSheet.getLastRow();
+  if (lastRow < 2 || logSheet.getLastColumn() < column) return used; // nothing matched yet
+  logSheet.getRange(2, column, lastRow - 1, 1).getValues().forEach(row => {
+    String(row[0] || '').split(',').forEach(id => used.add(id));
+  });
+  return used;
+}
+
+// date|amount -> RowIds of the unused hand-entered expense rows, in sheet order
+function readManualCandidates(dataSheet, used) {
+  const candidates = {};
+  const lastRow = dataSheet.getLastRow();
+  if (lastRow < 2) return candidates;
+  dataSheet.getRange(2, 1, lastRow - 1, ROW_ID_COLUMN).getValues().forEach(row => {
+    if (isMailMessageId(String(row[4] || '')) || row[6] === 'Income') return;
+    const rowId = String(row[ROW_ID_COLUMN - 1] || '');
+    if (!ROW_ID_PATTERN.test(rowId) || used.has(rowId)) return;
+    const key = vpassMatchKey(row[0], row[2]);
+    if (!key) return;
+    used.add(rowId); // a RowId copied to another row counts once
+    (candidates[key] = candidates[key] || []).push(rowId);
+  });
+  return candidates;
+}
+
+// Splits the parsed items into those to add and the RowIds of the rows that
+// absorbed the others
+function matchIngestItemsToManualRows(items, until, dataSheet, logSheet) {
+  const candidates = readManualCandidates(dataSheet, readUsedManualRowIds(logSheet));
+  const toAdd = [];
+  const matchedRowIds = [];
+  items.forEach(item => {
+    const rowIds = item.date <= until ? candidates[vpassMatchKey(item.date, item.amount)] : null;
+    if (rowIds && rowIds.length > 0) matchedRowIds.push(rowIds.shift());
+    else toAdd.push(item);
+  });
+  return {toAdd: toAdd, matchedRowIds: matchedRowIds};
+}
+
 // Must be called while holding the script lock
 function writeIngestedMessage(request, items) {
   const ss = SpreadsheetApp.openById(SHEET_ID);
@@ -2416,22 +2481,29 @@ function writeIngestedMessage(request, items) {
   if (logged && logged.result !== 'noItems') return {success: true, duplicate: true};
   if (logged && items.length === 0) return {success: true, parsed: 0, result: 'noItems'}; // still nothing: the log stays as it is
 
+  const matchUntil = readIngestManualMatchUntil(request.source);
+  const plan = matchUntil && items.length > 0
+    ? matchIngestItemsToManualRows(items, matchUntil, dataSheet, logSheet)
+    : {toAdd: items, matchedRowIds: []};
   let added = 0;
-  if (items.length > 0) {
+  if (plan.toAdd.length > 0) {
     const categoryMap = getCategoryMap(sheets.config);
     const messageId = INGEST_MESSAGE_ID_PREFIX + request.id.slice(0, 32);
     const now = new Date();
-    const rows = items.map(item => [
+    const rows = plan.toAdd.map(item => [
       item.date, item.merchant, item.amount, determineCategory(item.merchant, categoryMap), messageId, now, 'Expense'
     ]);
     added = appendImportedRowsLocked(dataSheet, rows, request.source, {skipImportLog: true}); // Ingest_Log is its record
   }
   const result = items.length === 0 ? 'noItems' : 'added';
   const logRow = [request.id, request.source, request.receivedAt, new Date().toISOString(), result, items.length, added, request.workerVersion];
+  if (plan.matchedRowIds.length > 0) logRow.push(plan.matchedRowIds.join(','));
   if (logged) logSheet.getRange(logged.row, 1, 1, logRow.length).setValues([logRow]); // noItems -> added, in place
   else logSheet.appendRow(logRow);
   if (items.length === 0) return {success: true, parsed: 0, result: 'noItems'};
-  return {success: true, parsed: items.length, added: added};
+  const response = {success: true, parsed: items.length, added: added};
+  if (matchUntil) response.matchedManual = plan.matchedRowIds.length;
+  return response;
 }
 
 // Entry point from doPost (before the proxy key check). Returns the response object.
@@ -2458,7 +2530,8 @@ function handleIngestEmail(params) {
     }
     const result = runWithScriptLock(() => writeIngestedMessage(request, items), () => ({error: 'Busy'}));
     const outcome = result.error || (result.duplicate ? 'duplicate' : result.result || 'added');
-    console.log(`ingestEmail: source=${request.source} result=${outcome} parsed=${items.length} added=${result.added || 0}`);
+    console.log(`ingestEmail: source=${request.source} result=${outcome} parsed=${items.length} added=${result.added || 0}` +
+      (result.matchedManual === undefined ? '' : ` matchedManual=${result.matchedManual}`));
     return result;
   } catch (err) {
     console.error(`ingestEmail failed: ${err && err.name ? err.name : 'Error'}`);
@@ -2466,12 +2539,22 @@ function handleIngestEmail(params) {
   }
 }
 
-// Editor function: creates Ingest_Log when missing (idempotent) and logs,
-// without any value, what still blocks ingestEmail. Returns {created}.
+// Adds the headers an Ingest_Log created by an older version lacks
+function addMissingIngestLogHeaders(sheet) {
+  const header = sheet.getRange(1, 1, 1, INGEST_LOG_HEADERS.length).getValues()[0];
+  INGEST_LOG_HEADERS.forEach((name, i) => {
+    if (header[i] === '') sheet.getRange(1, i + 1).setValue(name);
+  });
+}
+
+// Editor function: creates Ingest_Log when missing, or completes its header
+// row (idempotent), and logs, without any value, what still blocks
+// ingestEmail. Returns {created}.
 function setupIngestSheet() {
   return runWithScriptLock(() => {
     const ss = SpreadsheetApp.openById(SHEET_ID);
     const created = ensureAuthSheet(ss, INGEST_LOG_SHEET_NAME, INGEST_LOG_HEADERS);
+    if (!created) addMissingIngestLogHeaders(ss.getSheetByName(INGEST_LOG_SHEET_NAME));
     console.log(`setupIngestSheet: ${INGEST_LOG_SHEET_NAME} ${created ? 'created' : 'already present'}`);
     const props = PropertiesService.getScriptProperties();
     const secret = props.getProperty('INGEST_SECRET');
@@ -2487,6 +2570,11 @@ function setupIngestSheet() {
     INGEST_SOURCES.forEach(source => {
       if (!getIngestParser(source)) {
         console.warn(`${getIngestParserPropertyKey(source)} is not set to one of ${Object.keys(INGEST_PARSERS).join(' / ')}: ingestEmail for ${source} is refused (Forbidden).`);
+      }
+      const matchKey = getIngestManualMatchPropertyKey(source);
+      if (props.getProperty(matchKey)) {
+        if (readIngestManualMatchUntil(source)) console.log(`${matchKey} is set: hand-entered rows are matched up to that date.`);
+        else console.warn(`${matchKey} is not a date in the form YYYY/MM/DD: hand-entered rows are not matched.`);
       }
       if (!ss.getSheetByName(getTargetSheets(source).data)) console.warn(`The data sheet of ${source} is missing: run setupSourceSheets('${source}').`);
     });

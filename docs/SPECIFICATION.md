@@ -761,7 +761,7 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
     - 列EのMessageIdが既にあるメールと、`Import_Log`にyahooで記録済みのメールは本文を読まずにスキップします(何度実行しても二重登録せず、
       利用者が削除した明細も再取込で戻りません。`previewVpassReimport`も同じ判定)。
     - パーサが新形式に対応する前の期間は、Oliveの利用を手入力していた可能性があるため、**メール由来でない既存行**(列EがGmailのメッセージID
-      (16進)でない行: `manual_…`・`fixed_…`・空など。収入行は除く)と**日付・金額が一致する明細はスキップ**して件数を報告します。
+      (16進)でも`gm_`(`ingestEmail`の取込行)でもない行: `manual_…`・`fixed_…`・空など。収入行は除く)と**日付・金額が一致する明細はスキップ**して件数を報告します。
       照合は1対1(既存1行は1明細だけを吸収。同日同額が2回で手入力が1行なら1件は取り込む)で、1回の実行の全ページで共有します。
       店名は手入力とカードの表記が揺れるため照合に使いません(同日同額の別の買い物を誤ってスキップし得るが、二重計上より安全側。件数はログで確認できる)。
     - 実行時間: 経過約4.5分(Apps Scriptの上限は6分)でページの区切りで止め、「再実行で続きから」とログに出します。取込済みメールは本文を読まずに
@@ -826,10 +826,14 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
    (明細を消した後に同じ通知が届いても復活しない)。ただし記録が`noItems`の`id`は読み直し(明細を足していないので復活は起きない)、
    明細があれば追加してその記録の行を`added`に書き換え、まだ0件なら何も書かずに`noItems`を返します。記録が無ければ`appendImportedRowsLocked`で追加し(E列の重複除外・RowId採番・`clearCache('yuki')`)、
    `Ingest_Log`に1行記録します。0件なら明細は足さず`noItems`として記録します。ロック不可は`Busy`。
+   - 手入力行との照合(**既定では無効**): Script Property`INGEST_MANUAL_MATCH_UNTIL_<SOURCE>`(`YYYY/MM/DD`)があるときだけ、利用日がその日以前の明細を、
+     同じ日付・金額の手入力行(メール由来でない・`Income`でない・RowIdあり・まだ使われていない。`fixed_`の固定費を含む)と1対1で照合し、一致した明細は追加しません。
+     店名は見ません(Vpassの再取込と同じ規則)。使った行のRowIdを`Ingest_Log`に残し、別の通知では使いません。未設定・日付として不正な値なら照合しません。
+     導入直後の数日と過去分の取り直しのためのもので、期間内は同日同額の別の買い物もスキップし得ます。取込の後に手入力した分の二重は防げません。
 
 - 明細の行: A日付(`YYYY/MM/DD`)・B店名・C金額・D分類(`Yuki_Config`、空は`未分類`)・E MessageId `gm_<idの先頭32桁>`・F取込時刻・G `Expense`・H RowId。
-  同じ通知の複数明細は同じMessageIdです(単一明細の更新・削除の厳密照合は変えない)。`gm_`で始まるため`isMailMessageId`(Gmailの16進ID)・`manual_`・`fixed_`と区別できます。
-- 応答: `{ success: true, parsed, added }` / `{ success: true, duplicate: true }` / `{ success: true, parsed: 0, result: 'noItems' }` /
+  同じ通知の複数明細は同じMessageIdです(単一明細の更新・削除の厳密照合は変えない)。`gm_`で始まる行は、Gmailの16進IDの行と同じくメール由来として扱い(`isMailMessageId`)、`manual_`・`fixed_`と区別します。
+- 応答: `{ success: true, parsed, added }`(手入力行との照合が有効な間は`matchedManual`(追加しなかった件数)も付く) / `{ success: true, duplicate: true }` / `{ success: true, parsed: 0, result: 'noItems' }` /
   `{ success: true, dryRun: true, parsed }` / `{ error: 'Unauthorized' | 'Forbidden' | 'InvalidMessage' | 'TooLarge' | 'RateLimited' | 'Busy' | 'IngestError' }`
   (`IngestError`は想定外の例外。詳細は返さない)。
 - Next.jsの`expenses`タグは無効化されません(既存のメール取込と同じ。画面への反映は最大5分遅れ)。
@@ -838,17 +842,18 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
 #### `Ingest_Log`シート
 
 列: `id`(64桁)・`source`・`receivedAt`(ISO)・`processedAt`(ISO)・`result`(`added`/`noItems`)・`parsed`・`added`・`workerVersion`
-(英数字と`._-`の40文字以内のときだけ。それ以外は空)。件名・差出人・本文・店名・金額は書きません。
+(英数字と`._-`の40文字以内のときだけ。それ以外は空)・`matchedRowIds`(照合で使った手入力行のRowId、カンマ区切り。一致が無ければ空)。件名・差出人・本文・店名・金額は書きません。
 形式変更で`noItems`になった通知は、パーサを直した後に同じ通知が再送されれば取り込まれます(中継スクリプトの設定フォーム「処理済みを消して再送」。
 再送できるのは直近`LOOKBACK_DAYS`日のメールだけ)。行を手で消す必要はありません
 (`added`の行を消すと、利用者が削除した明細が再送で戻るので消さないこと)。
 
 #### 設定(GASエディタ)
 
-1. `setupIngestSheet()`: `Ingest_Log`を作ります(冪等)。`INGEST_SECRET`未設定・形式(英数字32〜128文字)・`PROXY_SECRET`/`AUTH_PROXY_SECRET`との同値、
+1. `setupIngestSheet()`: `Ingest_Log`を作り、既にあれば足りない見出し(`matchedRowIds`)だけを足します(冪等)。`INGEST_SECRET`未設定・形式(英数字32〜128文字)・`PROXY_SECRET`/`AUTH_PROXY_SECRET`との同値、
    `INGEST_PARSER_YUKI`の未設定・不明、`Yuki_Data`の欠如を値を出さずに警告します。
 2. Script Property`INGEST_PARSER_YUKI`(と任意で`INGEST_SUBJECT_INCLUDES_YUKI`)を設定。
 3. `INGEST_SECRET`に英数字の暗号学的乱数(例: `openssl rand -hex 32`)を設定。削除すると以後すべて`Unauthorized`(即停止、再デプロイ不要)。
+4. (任意)手入力と重なる期間だけ、`INGEST_MANUAL_MATCH_UNTIL_YUKI`に照合の最終日(例: 導入日の7日後)を設定。期間が過ぎたら削除します。
 
 ### 中継スクリプト(`relay/`)
 
@@ -991,6 +996,7 @@ Next.jsのGETは`unstable_cache`の中でGAS応答を検証し、配列以外な
 - `INGEST_PARSER_YUKI`: yuki の通知を読むパーサ名。未設定・不明は`Forbidden`。秘密値ではないが利用者の具体なのでリポジトリに書かない。
   値は`INGEST_PARSERS`のキー(§5「カード通知の受け付け」)
 - `INGEST_SUBJECT_INCLUDES_YUKI`(任意): yuki の通知の件名に必ず含まれる語。リポジトリに書かない
+- `INGEST_MANUAL_MATCH_UNTIL_YUKI`(任意、`YYYY/MM/DD`): 利用日がこの日以前の通知の明細を手入力行と照合し、一致すれば追加しない。未設定なら照合しない(既定)。秘密値ではない
 
 実値はリポジトリ、テスト、ドキュメントへ保存しません。
 

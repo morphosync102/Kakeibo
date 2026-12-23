@@ -649,7 +649,8 @@ const INGEST_PARSERS = Object.freeze({ rakuten: parseEmailBody, vpass: parseVpas
 
 - 取込直後の Next.js `expenses` タグの無効化(最大 5 分遅れ)。
 - (実装済み・未デプロイ、2026-12-24)設定フォームに「処理済みの記録を消して再送」(形式変更後の取り直し用)。家計簿 GAS は `noItems` の id だけ読み直す。
-- yuki 用の「手入力行と一致したらスキップ」(過去分を取り込むとき)。足す場合は `isMailMessageId` が `gm_` で始まる MessageId もメール由来として扱うよう広げる。
+- (実装済み・未デプロイ・既定で無効、2026-12-24)yuki 用の「手入力行と一致したらスキップ」。Script Property `INGEST_MANUAL_MATCH_UNTIL_YUKI` の日付までの利用だけを照合する。
+  `isMailMessageId` は `gm_` で始まる MessageId もメール由来として扱う。
 - main / yahoo への `Ingest_Log` 方式の展開(IMPROVEMENTS 4-3)。
 
 ---

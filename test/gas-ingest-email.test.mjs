@@ -19,7 +19,8 @@ const AUTH_KEY = 'dummyAuthProxySecretForTests';
 const INGEST = 'dummyIngestSecretForTests0123456789abcdef';
 const DATA_HEADER = ['Date', 'Merchant', 'Amount', 'Category', 'MessageId', 'Timestamp', 'Type', 'RowId'];
 const CONFIG_HEADER = ['支払い先', '分類'];
-const LOG_HEADER = ['id', 'source', 'receivedAt', 'processedAt', 'result', 'parsed', 'added', 'workerVersion'];
+const LOG_HEADER = ['id', 'source', 'receivedAt', 'processedAt', 'result', 'parsed', 'added', 'workerVersion', 'matchedRowIds'];
+const OLD_LOG_HEADER = LOG_HEADER.slice(0, 8); // a sheet created before matchedRowIds
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const hex64 = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -43,6 +44,7 @@ function createSheet(name, rows, events) {
     rows,
     getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
     getLastRow: () => rows.length,
+    getLastColumn: () => Math.max(0, ...rows.map(r => r.length)),
     getMaxColumns: () => 26,
     insertColumnsAfter: () => {},
     getRange: (row, column, numRows = 1, numColumns = 1) => ({
@@ -69,7 +71,7 @@ const baseSheets = () => ({
   Yahoo_Config: [[...CONFIG_HEADER]],
   Yuki_Data: [[...DATA_HEADER]],
   Yuki_Config: [[...CONFIG_HEADER], ['架空マート', '食費'], ['架空ストア', '日用品']],
-  Ingest_Log: [[...LOG_HEADER]],
+  Ingest_Log: [[...OLD_LOG_HEADER]],
 });
 
 function loadGas({ properties = {}, sheets = baseSheets(), lockAvailable = true } = {}) {
@@ -542,4 +544,101 @@ test('setupIngestSheet creates Ingest_Log once and warns (without values) about 
   const unset = loadGas({ properties: { INGEST_SECRET: undefined } });
   unset.gas.setupIngestSheet();
   assert.match(unset.logs.join('\n'), /INGEST_SECRET is not set/);
+});
+
+test('setupIngestSheet completes the header row of an older Ingest_Log and checks the matching date', () => {
+  const env = loadGas({ properties: { INGEST_MANUAL_MATCH_UNTIL_YUKI: '2026-11-30' } });
+  env.raw(ingestBody());
+  const row = JSON.stringify(logRows(env));
+  assert.equal(env.gas.setupIngestSheet().created, false);
+  assert.deepEqual(env.sheets.Ingest_Log.rows[0], LOG_HEADER);
+  assert.equal(JSON.stringify(logRows(env)), row);
+  assert.match(env.logs.join('\n'), /warn:INGEST_MANUAL_MATCH_UNTIL_YUKI is not a date/);
+  assert.ok(!env.logs.join('\n').includes('2026-11-30'));
+  const before = env.snapshot();
+  env.gas.setupIngestSheet();
+  assert.equal(env.snapshot(), before);
+});
+
+// ---------------------------------------------------------------- hand-entered rows (off by default)
+
+const rowId = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+// The synthetic rakuten mail is 2026/11/05, 1980
+const manual = (n, over = {}) => {
+  const r = { date: '2026/11/05', amount: 1980, id: `manual_${n}`, type: 'Expense', rowId: rowId(n), ...over };
+  return [r.date, '手入力の店名', r.amount, '食費', r.id, 'ts', r.type, r.rowId];
+};
+const withManual = (until, ...rows) => {
+  const sheets = baseSheets();
+  sheets.Yuki_Data.push(...rows);
+  return loadGas({ sheets, properties: until === undefined ? {} : { INGEST_MANUAL_MATCH_UNTIL_YUKI: until } });
+};
+
+test('hand-entered rows are not matched unless a valid end date is set', () => {
+  for (const until of [undefined, '', '2026-11-30', '2026/11/5', '2026/13/01', '2026/11/31', 'on']) {
+    const env = withManual(until, manual(1));
+    assert.deepEqual(env.raw(ingestBody()), { success: true, parsed: 1, added: 1 }, String(until));
+    assert.equal(dataRows(env).length, 2);
+    assert.equal(logRows(env)[0].length, 8, 'the log row is the same as before');
+  }
+});
+
+test('a transaction matching a hand-entered row is not added; the mail is logged with the RowId and stays a duplicate', () => {
+  const env = withManual('2026/11/05', manual(1));
+  assert.deepEqual(env.raw(ingestBody()), { success: true, parsed: 1, added: 0, matchedManual: 1 });
+  assert.equal(dataRows(env).length, 1);
+  assert.deepEqual(logRows(env)[0].slice(4), ['added', 1, 0, 'relay-v1', rowId(1)]);
+  assert.deepEqual(env.raw(ingestBody()), { success: true, duplicate: true });
+  const logs = env.logs.join('\n');
+  assert.match(logs, /added=0 matchedManual=1/);
+  for (const secret of ['手入力', '架空マート', '1980', rowId(1), '2026/11/05']) assert.ok(!logs.includes(secret), secret);
+});
+
+test('transactions after the end date are added even when a hand-entered row matches', () => {
+  const env = withManual('2026/11/04', manual(1));
+  assert.deepEqual(env.raw(ingestBody()), { success: true, parsed: 1, added: 1, matchedManual: 0 });
+});
+
+test('one hand-entered row absorbs one transaction, across mails', () => {
+  const one = withManual('2026/11/30', manual(1));
+  assert.equal(one.raw(ingestBody()).matchedManual, 1);
+  assert.deepEqual(one.raw(ingestBody({}, { id: ID_B })), { success: true, parsed: 1, added: 1, matchedManual: 0 });
+  const two = withManual('2026/11/30', manual(1), manual(2));
+  assert.equal(two.raw(ingestBody()).matchedManual, 1);
+  assert.equal(two.raw(ingestBody({}, { id: ID_B })).matchedManual, 1);
+  assert.deepEqual(logRows(two).map(r => r[8]), [rowId(1), rowId(2)]);
+  // a RowId copied by hand to a second row counts once
+  const copied = withManual('2026/11/30', manual(1), manual(1));
+  const twice = `${BODIES.rakuten}\n${BODIES.rakuten}`;
+  assert.deepEqual(copied.raw(ingestBody({}, { text: twice })), { success: true, parsed: 2, added: 1, matchedManual: 1 });
+});
+
+test('a mail with several transactions adds only the unmatched ones; used rows of such a mail are remembered', () => {
+  const env = withManual('2026/11/30', manual(1, { amount: 100 }), manual(2, { amount: 102 }));
+  assert.deepEqual(env.raw(ingestBody({}, { text: MULTI.rakuten(3) })), { success: true, parsed: 3, added: 1, matchedManual: 2 });
+  assert.deepEqual(dataRows(env).slice(2).map(r => r[2]), [101]);
+  assert.equal(logRows(env)[0][8], `${rowId(1)},${rowId(2)}`);
+  assert.deepEqual(env.raw(ingestBody({}, { id: ID_B, text: MULTI.rakuten(3) })), { success: true, parsed: 3, added: 3, matchedManual: 0 });
+});
+
+test('rows that are not hand-entered expenses of that day and amount never match', () => {
+  const env = withManual('2026/11/30',
+    manual(1, { id: `gm_${'a'.repeat(32)}` }), // imported by ingestEmail
+    manual(2, { id: '0123456789abcdef' }), // a Gmail id
+    manual(3, { type: 'Income' }),
+    manual(4, { rowId: '' }), manual(5, { rowId: 'メモ' }), // cannot be remembered
+    manual(6, { date: '2026/11/04' }), manual(7, { amount: 1981 }));
+  assert.deepEqual(env.raw(ingestBody()), { success: true, parsed: 1, added: 1, matchedManual: 0 });
+});
+
+test('matching with a Date cell, dryRun, a busy lock and a re-read noItems mail', () => {
+  const env = withManual('2026/11/30');
+  env.sheets.Yuki_Data.rows.push(manual(1, { date: vm.runInContext('new Date(2026, 10, 5)', env.gas) }));
+  const before = env.snapshot();
+  assert.deepEqual(env.raw(ingestBody({ dryRun: true })), { success: true, dryRun: true, parsed: 1 });
+  assert.equal(env.snapshot(), before);
+  assert.deepEqual(env.raw(ingestBody({}, NO_ITEMS)), { success: true, parsed: 0, result: 'noItems' });
+  assert.deepEqual(env.raw(ingestBody()), { success: true, parsed: 1, added: 0, matchedManual: 1 });
+  assert.equal(logRows(env).length, 1);
+  assert.deepEqual(logRows(env)[0].slice(4), ['added', 1, 0, 'relay-v1', rowId(1)]);
 });

@@ -239,7 +239,7 @@ removed so merchants match the old format) falling back to the old format (`pars
 `debugLatestVpassParse()` shows the layout of the newest mail) → `previewVpassReimport202503()` (dry run, no lock,
 no write) → `reimportVpassSince202503()` (= `reimportVpassSince('2025/03/01')`: page by page under the lock;
 MessageId dedup, so re-running adds nothing; a transaction whose date and amount equal a row NOT imported from a
-mail (MessageId not a Gmail hex id: `manual_…`, `fixed_…`, empty; income rows excluded) is skipped, one to one,
+mail (MessageId neither a Gmail hex id nor `gm_…`: `manual_…`, `fixed_…`, empty; income rows excluded) is skipped, one to one,
 merchant ignored; stops after ~4.5 min, run again to continue). Never log mail bodies, merchants or amounts.
 Routing is by sender only and every notice in the admin's Gmail goes to the admin's kakeibo: never forward
 another person's card notices to the admin's Gmail (they arrive through `ingestEmail` instead).
@@ -263,7 +263,10 @@ Contract: `docs/SPECIFICATION.md` §5 「カード通知の受け付け」; desi
   `Forbidden`. Never write which card issuer a user has (or their sender address / subject) in the repository.
 - Append only, under the script lock: `Ingest_Log` (`setupIngestSheet()`) is checked first so a deleted row is never
   revived (an id logged as `noItems` is read again and its log row rewritten in place; never delete `added` rows); rows get MessageId `gm_` + the first 32 hex digits of the id and a RowId; only the target source's
-  cache is cleared. `dryRun` writes nothing. Rate limit 60 per 10 min per source (Script Cache).
+  cache is cleared. `dryRun` writes nothing.
+- Matching against hand-entered rows is off unless Script Property `INGEST_MANUAL_MATCH_UNTIL_<SOURCE>` (`YYYY/MM/DD`) is set;
+  then transactions up to that date are matched one to one (date and amount) and the used RowIds kept in `Ingest_Log.matchedRowIds`.
+- Rate limit 60 per 10 min per source (Script Cache).
 - Logs: result codes and counts only (never subject, body, merchant, amount, id or secret).
 - The relay itself (`relay/`) is a separate Apps Script in the user's account, deployed with clasp by the setup guide
   `docs/guides/card-import-setup.md`; the deploy workflow never touches it.
@@ -298,6 +301,7 @@ Script Properties required:
 - `INGEST_SECRET` (random letters/digits, 32-128; a different value from the proxy secrets; the user types the same
   value into the relay's settings form; unset -> `ingestEmail` refused)
 - `INGEST_PARSER_YUKI` / `INGEST_SUBJECT_INCLUDES_YUKI` (user-specific values: never in the repository)
+- `INGEST_MANUAL_MATCH_UNTIL_YUKI` (optional, not secret: last transaction date matched against hand-entered rows; unset = off)
 
 Never store these values in the repository, project skills, tests, or documentation:
 

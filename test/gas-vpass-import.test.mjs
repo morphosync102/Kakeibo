@@ -359,6 +359,7 @@ test('mail-imported rows, income rows and other amounts are not treated as hand-
   const yahooData = [
     [...DATA_HEADER],
     ['2026/11/05', '別の取込', 150, '食費', mid(40), 'ts', 'Expense', ''], // imported from another mail
+    ['2026/11/05', '中継の取込', 150, '食費', `gm_${'a'.repeat(32)}`, 'ts', 'Expense', ''], // an ingestEmail row
     ['2026/11/05', '返金', 150, '収入', 'manual_1', 'ts', 'Income', ''],
     manualRow('2026/11/05', 151),
   ];

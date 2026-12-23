@@ -452,6 +452,7 @@ test('response table: what is recorded and whether the run continues', () => {
   const cases = [
     // [response, recorded as, continue to the next message, throws]
     [{ success: true, parsed: 1, added: 1 }, 'processed', true, false],
+    [{ success: true, parsed: 1, added: 0, matchedManual: 1 }, 'processed', true, false],
     [{ success: true, duplicate: true }, 'processed', true, false],
     [{ success: true, parsed: 0, result: 'noItems' }, 'processed', true, false],
     [{ success: true, dryRun: true, parsed: 1 }, null, true, false],
