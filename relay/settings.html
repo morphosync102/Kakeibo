@@ -65,6 +65,8 @@
 <section>
   <h2>そのほか</h2>
   <button type="button" id="retryHeld" class="secondary">保留を再送</button>
+  <button type="button" id="resendProcessed" class="secondary">処理済みを消して再送</button>
+  <p class="hint">直近のメールを家計簿へ送り直します。管理者に頼まれたときだけ押してください。</p>
   <button type="button" id="stop" class="secondary">停止(設定は残す)</button>
   <button type="button" id="deleteAll" class="danger">すべて削除(やめるとき)</button>
 </section>
@@ -100,7 +102,7 @@
     unexpected: '想定外の応答です(URL を確認し、管理者に相談)'
   };
   var RESULTS = { ok: '正常', held: '保留あり', retry: '次の回に再送', unauthorized: '鍵が違う', gmail: 'Gmail を読めない' };
-  var buttons = ['save', 'test', 'retryHeld', 'stop', 'deleteAll'].map(function (id) { return document.getElementById(id); });
+  var buttons = ['save', 'test', 'retryHeld', 'resendProcessed', 'stop', 'deleteAll'].map(function (id) { return document.getElementById(id); });
 
   function el(id) { return document.getElementById(id); }
   function show(text, kind) {
@@ -132,7 +134,7 @@
     if (s.lastRun) {
       rows.push(['最後の実行', new Date(s.lastRun.at).toLocaleString('ja-JP')]);
       rows.push(['その結果', (RESULTS[s.lastRun.result] || s.lastRun.result) + '(見つかった ' + s.lastRun.matched + ' 通・送った ' + s.lastRun.sent +
-        ' 通・追加 ' + s.lastRun.added + ' 件・取込済み ' + s.lastRun.dup + ' 通・対象外 ' + s.lastRun.skipped + ' 通)']);
+        ' 通・追加 ' + s.lastRun.added + ' 件・取込済み ' + s.lastRun.dup + ' 通・明細なし ' + s.lastRun.noItems + ' 通・対象外 ' + s.lastRun.skipped + ' 通)']);
     } else {
       rows.push(['最後の実行', 'まだありません']);
     }
@@ -205,6 +207,10 @@
   });
   el('retryHeld').addEventListener('click', function () {
     call('relayRetryHeld', [], function () { show('保留を解除しました。次の回に送り直します。', 'ok'); });
+  });
+  el('resendProcessed').addEventListener('click', function () {
+    if (!window.confirm('直近のメールを家計簿へ送り直しますか?(取込済みの明細は二重になりません)')) return;
+    call('relayResendProcessed', [], function () { show('次の回から送り直します。', 'ok'); });
   });
   el('stop').addEventListener('click', function () {
     if (!window.confirm('自動の取込を止めますか?(設定は残ります)')) return;

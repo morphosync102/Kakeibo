@@ -261,6 +261,7 @@
 | 保存して開始 | 入力を検証して Script Properties に保存 → `START_DATE` が無ければ当日 → 既存の `relayRun` トリガーを消して 10 分ごとのトリガーを 1 つ作る(`script.scriptapp`)→ 状態を再表示 |
 | 試す | 直近の該当メール 1 通を `dryRun: true` で家計簿に送り、「見つかった通数・解析できた明細数・家計簿の応答コード」だけを表示 |
 | 保留を再送 | `held` を空にする |
+| 処理済みを消して再送(relay-v2) | 確認のうえ `processed` を空にする(次の回から直近 `LOOKBACK_DAYS` 日を送り直す) |
 | 停止 | `relayRun` のトリガーを全部消す(設定は残す) |
 | すべて削除 | トリガーを消し、Script Properties をすべて削除する(やめるとき) |
 
@@ -647,7 +648,7 @@ const INGEST_PARSERS = Object.freeze({ rakuten: parseEmailBody, vpass: parseVpas
 ### 10.4 後続課題(今回は作らない)
 
 - 取込直後の Next.js `expenses` タグの無効化(最大 5 分遅れ)。
-- 設定フォームに「処理済みの記録を消して再送」(形式変更後の取り直し用)。
+- (実装済み・未デプロイ、2026-12-24)設定フォームに「処理済みの記録を消して再送」(形式変更後の取り直し用)。家計簿 GAS は `noItems` の id だけ読み直す。
 - yuki 用の「手入力行と一致したらスキップ」(過去分を取り込むとき)。足す場合は `isMailMessageId` が `gm_` で始まる MessageId もメール由来として扱うよう広げる。
 - main / yahoo への `Ingest_Log` 方式の展開(IMPROVEMENTS 4-3)。
 

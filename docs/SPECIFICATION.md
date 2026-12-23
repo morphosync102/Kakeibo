@@ -839,7 +839,8 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
 
 列: `id`(64桁)・`source`・`receivedAt`(ISO)・`processedAt`(ISO)・`result`(`added`/`noItems`)・`parsed`・`added`・`workerVersion`
 (英数字と`._-`の40文字以内のときだけ。それ以外は空)。件名・差出人・本文・店名・金額は書きません。
-形式変更で`noItems`になった通知は、パーサを直した後に同じ通知が再送されれば取り込まれます。行を手で消す必要はありません
+形式変更で`noItems`になった通知は、パーサを直した後に同じ通知が再送されれば取り込まれます(中継スクリプトの設定フォーム「処理済みを消して再送」。
+再送できるのは直近`LOOKBACK_DAYS`日のメールだけ)。行を手で消す必要はありません
 (`added`の行を消すと、利用者が削除した明細が再送で戻るので消さないこと)。
 
 #### 設定(GASエディタ)
@@ -879,9 +880,11 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
   `START_DATE`(初回保存の日)・`SUBJECT_INCLUDES`(任意、100文字以内)・`LOOKBACK_DAYS`(1〜30、既定7)・`DRY_RUN`(`1`でお試し)・`processed`・`held`・`last_run`。
   具体値はリポジトリに書かず、利用者が設定フォームで入れます。
 - 設定フォーム(`doGet`、本人だけが開けるWebアプリ): 乱数トークンを`CacheService.getUserCache()`に10分置いてページに埋め込み、サーバー関数
-  (`relayGetStatus`・`relaySaveSettings`・`relayTest`・`relayRetryHeld`・`relayStop`・`relayDeleteAll`。`google.script.run`から呼ぶ)はトークンの一致を確認してから動きます。
+  (`relayGetStatus`・`relaySaveSettings`・`relayTest`・`relayRetryHeld`・`relayResendProcessed`・`relayStop`・`relayDeleteAll`。`google.script.run`から呼ぶ)はトークンの一致を確認してから動きます。
   POSTの入口(`doPost`)は作らず、`setXFrameOptionsMode`も変えません。ページに出すのは状態(設定済みかどうか・トリガー・お試しモード・最後の実行の件数と時刻・保留の件数)だけで、
   値は返しません。「保存して開始」は状態を読み込めるまで押せません(お試しモードのチェックは状態に合わせ、まだ保存していない初回だけ既定でオン)。空欄の項目は既存の値を保ち、保存のたびに`relayRun`のトリガーを1つに作り直します。「試す」は最新の該当メール1通を`dryRun: true`で送り、件数と応答コードだけを返します。
+  「処理済みを消して再送」(確認あり)は`processed`を空にし、次の回から直近`LOOKBACK_DAYS`日の該当メールを送り直します(形式変更で明細なしになった通知の取り直し用。
+  家計簿側は取込済みを`duplicate`とし、`noItems`だった通知だけ読み直す。`held`には触らない)。「最後の実行」には明細なしの通数も出します。
   内部の関数は末尾`_`(ページから呼べない)。テンプレートの出力はエスケープされる`<?= ?>`だけで、表示は`textContent`で行います。
 
 ### 固定費

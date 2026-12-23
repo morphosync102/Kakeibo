@@ -17,7 +17,7 @@
  */
 
 const RELAY_NAME = 'card-notice-relay';
-const RELAY_VERSION = 'relay-v1';
+const RELAY_VERSION = 'relay-v2';
 const RELAY_TIME_ZONE = 'Asia/Tokyo';
 const RELAY_TRIGGER_FUNCTION = 'relayRun';
 const RELAY_TRIGGER_MINUTES = 10;
@@ -561,6 +561,16 @@ function relayRetryHeld(token) {
   return formAction_(token, () => withFormLock_(() => {
     writeRecord_(RELAY_PROPS.held, {});
     console.log('relay form: held cleared');
+    return {ok: true, status: buildStatus_()};
+  }));
+}
+
+// 「処理済みを消して再送」: 処理済みの記録を空にする。次の回から直近 LOOKBACK_DAYS 日の該当メールを
+// 送り直す(家計簿は取込済みを重複として扱い、明細なしだったメールだけ読み直す)。保留には触らない。
+function relayResendProcessed(token) {
+  return formAction_(token, () => withFormLock_(() => {
+    writeRecord_(RELAY_PROPS.processed, {});
+    console.log('relay form: processed cleared');
     return {ok: true, status: buildStatus_()};
   }));
 }

@@ -256,7 +256,7 @@ test('settings.html: no unescaped template output, no innerHTML / outerHTML / in
 test('every top-level function callable from the page is listed; internal helpers end with _', () => {
   const names = [...relaySource.matchAll(/^function\s+([A-Za-z0-9_$]+)\s*\(/gm)].map(m => m[1]);
   const publicNames = names.filter(n => !n.endsWith('_')).sort();
-  assert.deepEqual(publicNames, ['doGet', 'relayDeleteAll', 'relayGetStatus', 'relayRetryHeld', 'relaySaveSettings', 'relayStop', 'relayTest', 'relayRun'].sort());
+  assert.deepEqual(publicNames, ['doGet', 'relayDeleteAll', 'relayGetStatus', 'relayResendProcessed', 'relayRetryHeld', 'relaySaveSettings', 'relayStop', 'relayTest', 'relayRun'].sort());
 });
 
 // ================================================================ search and range
@@ -497,6 +497,29 @@ test('held messages keep the failure notice going until "retry held" clears them
   assert.equal(Object.keys(env.json('held')).length, 1);
 });
 
+test('"resend processed" sends the recent messages again, whatever their result was, and leaves held ones alone', () => {
+  const respond = (p) => ({
+    [sha('mid:a@mail.example.invalid')]: { success: true, duplicate: true },
+    [sha('mid:b@mail.example.invalid')]: { success: true, parsed: 0, result: 'noItems' },
+  }[p.message.id] || { success: true, parsed: 1, added: 1 });
+  const env = loadRelay({ messages: [...threeMessages(), gmailMessage('h', { internalDate: T0 - 9 })], props: { held: JSON.stringify({ h: T0 }) }, respond });
+  runThrows(env, /保留/);
+  runThrows(env, /保留/);
+  assert.equal(env.fetches.length, 3, 'processed messages are not sent again by themselves');
+  const r = env.relay.relayResendProcessed(token(env));
+  assert.equal(r.ok, true);
+  assert.deepEqual(env.json('processed'), {});
+  assert.deepEqual(Object.keys(env.json('held')), ['h']);
+  runThrows(env, /保留/);
+  assert.equal(env.fetches.length, 6);
+  assert.deepEqual(Object.keys(env.json('processed')).sort(), ['a', 'b', 'c'], 'processed again after the resend');
+  assert.equal(env.relay.relayGetStatus(token(env)).status.lastRun.noItems, 1);
+
+  const busy = loadRelay({ props: { processed: JSON.stringify({ a: T0 }) }, lockAvailable: false });
+  assert.deepEqual(plain(busy.relay.relayResendProcessed(token(busy))), { ok: false, error: 'busy' });
+  assert.deepEqual(Object.keys(busy.json('processed')), ['a']);
+});
+
 test('old processed / held entries are pruned after LOOKBACK_DAYS + 7 days', () => {
   const day = 86400000;
   const env = loadRelay({ props: { processed: JSON.stringify({ old: T0 - 15 * day, recent: T0 - 2 * day }), held: JSON.stringify({ oldHeld: T0 - 15 * day }) } });
@@ -554,7 +577,7 @@ test('every server function refuses a missing, wrong or expired token', () => {
   const valid = token(env);
   const calls = [
     t => env.relay.relayGetStatus(t), t => env.relay.relaySaveSettings(t, { searchQuery: 'from:x' }), t => env.relay.relayTest(t),
-    t => env.relay.relayRetryHeld(t), t => env.relay.relayStop(t), t => env.relay.relayDeleteAll(t),
+    t => env.relay.relayRetryHeld(t), t => env.relay.relayResendProcessed(t), t => env.relay.relayStop(t), t => env.relay.relayDeleteAll(t),
   ];
   for (const call of calls) {
     for (const bad of [undefined, '', 'wrong', valid + 'x', 42]) {
@@ -694,7 +717,7 @@ test('no server function returns a setting value (secret, URL, query, subject wo
   const t = token(env);
   const results = [
     env.relay.relayGetStatus(t), env.relay.relaySaveSettings(t, { searchQuery: QUERY, dryRun: true }), env.relay.relayTest(t),
-    env.relay.relayRetryHeld(t), env.relay.relayStop(t), env.relay.relayDeleteAll(t),
+    env.relay.relayRetryHeld(t), env.relay.relayResendProcessed(t), env.relay.relayStop(t), env.relay.relayDeleteAll(t),
   ];
   const text = JSON.stringify(results);
   for (const v of [SECRET, GAS_URL, QUERY, '件名の語', 'mail.example.invalid']) assert.ok(!text.includes(v), v);
@@ -749,7 +772,7 @@ test('the search itself failing (quota, permission) stops the run with the fixed
 
 // ================================================================ settings page script (client side)
 
-function loadPage({ statusResult, failStatus = false } = {}) {
+function loadPage({ statusResult, failStatus = false, confirm = true } = {}) {
   const script = /<script>([^]*?)<\/script>/.exec(settingsHtml)[1];
   const ids = [...settingsHtml.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
   const elements = {};
@@ -762,6 +785,7 @@ function loadPage({ statusResult, failStatus = false } = {}) {
       get firstChild() { return children[0] || null; },
       removeChild: c => children.splice(children.indexOf(c), 1),
       appendChild: c => children.push(c),
+      children,
       addEventListener(type, fn) { this.listeners[type] = fn; },
       click() { if (!this.disabled && this.listeners.click) this.listeners.click(); },
     };
@@ -785,7 +809,7 @@ function loadPage({ statusResult, failStatus = false } = {}) {
   };
   const sandbox = {
     document: { getElementById: id => elements[id], createElement: () => ({ textContent: '' }) },
-    window: { confirm: () => true },
+    window: { confirm: () => confirm },
     google: { script: { get run() { return runner(); } } },
     Date,
   };
@@ -837,4 +861,16 @@ test('the guide keeps the required order: chapter 0 first, chapter 7 (clasp clea
   assert.doesNotMatch(guide, /@google\/clasp(?!@3\.4\.1)(@|\s)/);
   assert.match(guide, /test -e ~\/\.clasprc\.json && echo clasp-token-exists/);
   assert.match(guide, /test ! -e ~\/\.clasprc\.json && echo removed/);
+});
+
+test('settings page: the last run shows the mails without a transaction; "resend processed" asks first', () => {
+  const lastRun = { at: new Date(T0).toISOString(), matched: 4, sent: 3, added: 0, dup: 1, skipped: 1, noItems: 2, held: 0, result: 'ok' };
+  const page = loadPage({ statusResult: pageStatus({ lastRun }) });
+  assert.ok(page.elements.status.children.some(c => c.textContent.includes('取込済み 1 通・明細なし 2 通・対象外 1 通')));
+  page.elements.resendProcessed.click();
+  assert.equal(page.calls.filter(c => c.name === 'relayResendProcessed').length, 1);
+
+  const cancelled = loadPage({ statusResult: pageStatus(), confirm: false });
+  cancelled.elements.resendProcessed.click();
+  assert.ok(!cancelled.calls.some(c => c.name === 'relayResendProcessed'));
 });
