@@ -340,6 +340,8 @@ Vercel から NAS へ移しても GAS を経由する限り体感はほぼ変わ
     中継スクリプト `relay/`(利用者の Google アカウントで動く。`gmail.readonly`、設定フォーム)と手順書 `docs/guides/card-import-setup.md`(SPECIFICATION §5「中継スクリプト」)。
   - **残り(ユーザー作業)**: GAS の push(承認後)→ `setupIngestSheet()` → `INGEST_PARSER_YUKI`・`INGEST_SECRET` の設定 → 管理者のリハーサル(設計書 §8.3 の 2)→
     レビュー済みタグ(例 `relay-v1`)→ 利用者の導入(手順書)。初回設定時の要確認事項は設計書 §10.3。
+  - **明細なし(`noItems`)の通知の再送: ブランチ `feat/backlog-8-gas` で実装済み・未デプロイ(2026-12-24)**: 家計簿 GAS は `noItems` の id だけ読み直し、
+    明細があれば追加して `Ingest_Log` の行を `added` に書き換える(`added` の id は従来どおり重複)。
   - 後続課題: 取込直後の `expenses` タグ無効化、設定フォームからの「処理済みを消して再送」、yuki の手入力行との照合(設計書 §10.4)。
 
 ## 対応済み(参考)

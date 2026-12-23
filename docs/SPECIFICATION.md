@@ -823,7 +823,8 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
    店名が`= + - @`で始まる場合は、数式として評価されないよう先頭に`'`を付けて取り込みます(通知全体は拒否しない)。
 6. `dryRun: true`なら`{ success: true, dryRun: true, parsed: n }`(ロックも書き込みもしない)。
 7. Script Lock内で: `Yuki_Data`か`Ingest_Log`が無ければ`Forbidden`(設定前)。`Ingest_Log`に同じ`id`があれば`{ success: true, duplicate: true }`
-   (明細を消した後に同じ通知が届いても復活しない)。無ければ`appendImportedRowsLocked`で追加し(E列の重複除外・RowId採番・`clearCache('yuki')`)、
+   (明細を消した後に同じ通知が届いても復活しない)。ただし記録が`noItems`の`id`は読み直し(明細を足していないので復活は起きない)、
+   明細があれば追加してその記録の行を`added`に書き換え、まだ0件なら何も書かずに`noItems`を返します。記録が無ければ`appendImportedRowsLocked`で追加し(E列の重複除外・RowId採番・`clearCache('yuki')`)、
    `Ingest_Log`に1行記録します。0件なら明細は足さず`noItems`として記録します。ロック不可は`Busy`。
 
 - 明細の行: A日付(`YYYY/MM/DD`)・B店名・C金額・D分類(`Yuki_Config`、空は`未分類`)・E MessageId `gm_<idの先頭32桁>`・F取込時刻・G `Expense`・H RowId。
@@ -838,7 +839,8 @@ Vpassの通知に「ご利用日時」があるのに1件も読めなかった�
 
 列: `id`(64桁)・`source`・`receivedAt`(ISO)・`processedAt`(ISO)・`result`(`added`/`noItems`)・`parsed`・`added`・`workerVersion`
 (英数字と`._-`の40文字以内のときだけ。それ以外は空)。件名・差出人・本文・店名・金額は書きません。
-形式変更などで取り直すときは、パーサを直した後に該当行を消します(中継スクリプト側の再送は後続課題)。
+形式変更で`noItems`になった通知は、パーサを直した後に同じ通知が再送されれば取り込まれます。行を手で消す必要はありません
+(`added`の行を消すと、利用者が削除した明細が再送で戻るので消さないこと)。
 
 #### 設定(GASエディタ)
 

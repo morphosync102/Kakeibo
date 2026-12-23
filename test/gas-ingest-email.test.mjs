@@ -350,16 +350,56 @@ test('a forwarding preamble is tolerated', () => {
   assert.deepEqual(env.raw(ingestBody({}, { text })), { success: true, parsed: 1, added: 1 });
 });
 
-test('no transaction -> noItems recorded in Ingest_Log; the same id is a duplicate afterwards', () => {
+const NO_ITEMS = { text: 'ご利用ありがとうございます。', html: '<p>明細なし</p>' };
+
+test('no transaction -> noItems recorded once in Ingest_Log; sending the same mail again changes nothing', () => {
   const env = loadGas();
-  assert.deepEqual(env.raw(ingestBody({}, { text: 'ご利用ありがとうございます。', html: '<p>明細なし</p>' })), { success: true, parsed: 0, result: 'noItems' });
+  assert.deepEqual(env.raw(ingestBody({}, NO_ITEMS)), { success: true, parsed: 0, result: 'noItems' });
   assert.equal(dataRows(env).length, 0);
   const log = logRows(env);
   assert.equal(log.length, 1);
   assert.equal(log[0][0], ID_A);
   assert.equal(log[0][1], 'yuki');
   assert.equal(log[0][4], 'noItems');
+  const before = env.snapshot();
+  assert.deepEqual(env.raw(ingestBody({}, NO_ITEMS)), { success: true, parsed: 0, result: 'noItems' });
+  assert.equal(env.snapshot(), before);
+});
+
+test('a noItems mail sent again after the parser reads it is added, and its own log row becomes added', () => {
+  const env = loadGas();
+  const other = hex64('mid:synthetic-c@example.invalid');
+  env.raw(ingestBody({}, { ...NO_ITEMS, id: ID_B }));
+  env.raw(ingestBody({}, NO_ITEMS)); // ID_A, between two other entries
+  env.raw(ingestBody({}, { ...NO_ITEMS, id: other }));
+  const others = () => JSON.stringify(logRows(env).filter(r => r[0] !== ID_A));
+  const before = others();
+
+  const dry = env.snapshot();
+  assert.deepEqual(env.raw(ingestBody({ dryRun: true })), { success: true, dryRun: true, parsed: 1 });
+  assert.equal(env.snapshot(), dry, 'dryRun writes nothing');
+
+  assert.deepEqual(env.raw(ingestBody({ worker: { version: 'relay-v2' } })), { success: true, parsed: 1, added: 1 });
+  assert.equal(dataRows(env).length, 1);
+  assert.deepEqual(logRows(env).map(r => r[0]), [ID_B, ID_A, other], 'rewritten in place, no new row');
+  assert.deepEqual(logRows(env)[1].slice(4), ['added', 1, 1, 'relay-v2']);
+  assert.equal(others(), before);
+
+  // from now on an ordinary processed mail: a deleted row is not revived
+  env.sheets.Yuki_Data.rows.splice(1, 1);
   assert.deepEqual(env.raw(ingestBody()), { success: true, duplicate: true });
+  assert.equal(dataRows(env).length, 0);
+  const logs = env.logs.join('\n');
+  for (const secret of ['架空マート', '1980', ID_A, ID_A.slice(0, 32)]) assert.ok(!logs.includes(secret));
+});
+
+test('re-reading a noItems mail needs the lock', () => {
+  const sheets = baseSheets();
+  sheets.Ingest_Log.push([ID_A, 'yuki', 't', 't', 'noItems', 0, 0, 'relay-v1']);
+  const env = loadGas({ sheets, lockAvailable: false });
+  const before = env.snapshot();
+  assert.deepEqual(env.raw(ingestBody()), { error: 'Busy' });
+  assert.equal(env.snapshot(), before);
 });
 
 // ---------------------------------------------------------------- idempotency, lock, rate limit

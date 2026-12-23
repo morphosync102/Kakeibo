@@ -2388,11 +2388,15 @@ function readIngestRequest(params) {
   };
 }
 
-function findIngestLogId(sheet, id) {
+// The Ingest_Log entry of the id as {row (1-based), result}, or null. One row
+// is kept per id.
+function findIngestLogEntry(sheet, id) {
   const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return false;
-  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-  return ids.some(row => row[0] === id);
+  if (lastRow < 2) return null;
+  const width = INGEST_LOG_HEADERS.indexOf('result') + 1;
+  const values = sheet.getRange(2, 1, lastRow - 1, width).getValues();
+  const index = values.findIndex(row => row[0] === id);
+  return index === -1 ? null : {row: index + 2, result: values[index][width - 1]};
 }
 
 // Must be called while holding the script lock
@@ -2405,7 +2409,12 @@ function writeIngestedMessage(request, items) {
     console.warn(`ingestEmail: ${!dataSheet ? 'the data sheet' : INGEST_LOG_SHEET_NAME} of ${request.source} is missing (run setupSourceSheets / setupIngestSheet).`);
     return {error: 'Forbidden'};
   }
-  if (findIngestLogId(logSheet, request.id)) return {success: true, duplicate: true};
+  const logged = findIngestLogEntry(logSheet, request.id);
+  // A mail logged as noItems never added a row, so reading it again (after a
+  // parser fix, by the relay's "resend") cannot revive a row the user deleted.
+  // Any other logged id is a duplicate.
+  if (logged && logged.result !== 'noItems') return {success: true, duplicate: true};
+  if (logged && items.length === 0) return {success: true, parsed: 0, result: 'noItems'}; // still nothing: the log stays as it is
 
   let added = 0;
   if (items.length > 0) {
@@ -2418,9 +2427,9 @@ function writeIngestedMessage(request, items) {
     added = appendImportedRowsLocked(dataSheet, rows, request.source, {skipImportLog: true}); // Ingest_Log is its record
   }
   const result = items.length === 0 ? 'noItems' : 'added';
-  logSheet.appendRow([
-    request.id, request.source, request.receivedAt, new Date().toISOString(), result, items.length, added, request.workerVersion
-  ]);
+  const logRow = [request.id, request.source, request.receivedAt, new Date().toISOString(), result, items.length, added, request.workerVersion];
+  if (logged) logSheet.getRange(logged.row, 1, 1, logRow.length).setValues([logRow]); // noItems -> added, in place
+  else logSheet.appendRow(logRow);
   if (items.length === 0) return {success: true, parsed: 0, result: 'noItems'};
   return {success: true, parsed: items.length, added: added};
 }

@@ -262,7 +262,7 @@ Contract: `docs/SPECIFICATION.md` §5 「カード通知の受け付け」; desi
   `INGEST_PARSER_<SOURCE>` names a key of `INGEST_PARSERS` (`rakuten` / `vpass` / `jcb`); unset or unknown ->
   `Forbidden`. Never write which card issuer a user has (or their sender address / subject) in the repository.
 - Append only, under the script lock: `Ingest_Log` (`setupIngestSheet()`) is checked first so a deleted row is never
-  revived; rows get MessageId `gm_` + the first 32 hex digits of the id and a RowId; only the target source's
+  revived (an id logged as `noItems` is read again and its log row rewritten in place; never delete `added` rows); rows get MessageId `gm_` + the first 32 hex digits of the id and a RowId; only the target source's
   cache is cleared. `dryRun` writes nothing. Rate limit 60 per 10 min per source (Script Cache).
 - Logs: result codes and counts only (never subject, body, merchant, amount, id or secret).
 - The relay itself (`relay/`) is a separate Apps Script in the user's account, deployed with clasp by the setup guide
