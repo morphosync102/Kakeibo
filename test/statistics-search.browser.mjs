@@ -1,6 +1,9 @@
 // Synthetic-only browser checks. Import runBrowserChecks with a Playwright Page
-// against the local built app; every expenses request is intercepted below.
-export async function runBrowserChecks(page, baseURL, password) {
+// already signed in with a passkey (test/auth.browser.mjs) against the local
+// built app; every expenses request is intercepted below.
+// removePasskeys empties the page's virtual authenticator: the login page signs
+// in by itself, so the final signed-out check needs a device without a passkey.
+export async function runBrowserChecks(page, baseURL, { removePasskeys }) {
     if (!['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname)) throw new Error('Synthetic browser tests require localhost');
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const seen = [];
@@ -20,8 +23,7 @@ export async function runBrowserChecks(page, baseURL, password) {
     let resume;
     let pending;
     const posts = [];
-    const login = await page.request.post(`${baseURL}/api/auth/verify`, { data: { password } });
-    check(login.status() === 200, 'real login issues session for synthetic test credentials');
+    check(await page.evaluate(async () => (await fetch('/api/auth/session')).status) === 200, 'the passkey login issued a session to the page');
     await page.route('**/api/expenses**', async route => {
         const request = route.request();
         if (request.method() === 'GET') {
@@ -77,8 +79,9 @@ export async function runBrowserChecks(page, baseURL, password) {
         await page.goto(`${baseURL}${prefix}/statistics`);
         await page.getByRole('heading', { name: '統計', exact: true }).waitFor();
         await page.getByText('読み込み中…', { exact: true }).waitFor({ state: 'hidden' });
+        await page.getByRole('navigation', { name: '家計簿の切替' }).waitFor();
         const links = await page.locator('a').allTextContents();
-        check(JSON.stringify(links) === JSON.stringify(['レポート', '統計', 'カレンダー', '管理']), 'tab ordering');
+        check(JSON.stringify(links) === JSON.stringify(['家庭用', '個人用', 'レポート', '統計', 'カレンダー', '管理']), 'kakeibo switcher and tab ordering');
         check(await page.getByRole('button', { name: '全期間', exact: true }).getAttribute('aria-pressed') === 'true', 'default all period');
         await page.getByRole('button', { name: '年', exact: true }).click();
         check(await page.getByLabel('対象年').inputValue() === String(now.getFullYear()), 'year defaults current');
@@ -127,9 +130,9 @@ export async function runBrowserChecks(page, baseURL, password) {
         check(await search().getByLabel('店舗名・内容').inputValue() === '  abc カフェ  ', 'search state preserved');
         for (const [type, x] of [['touchstart', 250], ['touchmove', 50], ['touchend', 50]]) {
             await search().getByLabel('店舗名・内容').evaluate((element, { type, x }) => {
-                const event = new Event(type, { bubbles: true });
-                Object.defineProperty(event, 'targetTouches', { value: [{ clientX: x }] });
-                element.dispatchEvent(event);
+                const touch = new Touch({ identifier: 0, target: element, clientX: x, clientY: 200 });
+                const touches = type === 'touchend' ? [] : [touch];
+                element.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches: [touch] }));
             }, { type, x });
         }
         await page.getByRole('button', { name: 'カレンダー', exact: true }).click();
@@ -226,8 +229,11 @@ export async function runBrowserChecks(page, baseURL, password) {
     await page.getByRole('button', { name: '支出検索', exact: true }).click();
     await shown(search(), '該当する支出はありません');
     seen.push('loading / empty / failure / cache / retry');
+    await removePasskeys();
     await page.context().clearCookies();
     await page.goto(`${baseURL}/statistics`);
+    // the automatic login has run and failed: the page stays signed out
+    await page.getByText('ボタンを押すと顔認証が始まります', { exact: true }).waitFor();
     check(new URL(page.url()).pathname === '/login', 'statistics authentication protection');
     check(runtimeErrors.length === 0, `browser runtime errors: ${runtimeErrors.join(', ')}`);
     return { passed: seen, posts: posts.length };

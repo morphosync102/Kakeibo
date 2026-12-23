@@ -95,7 +95,7 @@
 | `test/passkey-routes.test.mjs` / `test/webauthn-challenge.test.mjs` | パスキーの登録・ログイン・追加(再認証。旧 bootstrap Cookie の拒否)、ログイン・登録時の `kakeibo_active` 発行、チャレンジの再利用・期限・目的違い・対象違い、カウンタ後退、userHandle 不一致、設定不備時の 503 / チャレンジCookie・RP 設定・固定版・クライアント補助 |
 | `test/account-routes.test.mjs` / `test/line-webhook.test.mjs` | 本人のパスキー一覧・失効・全端末ログアウトと LINE 連携 API(本人以外の操作不可、表示名確定フロー)/ webhook の署名(正・誤・欠落・生本文改変)・転送の可否・返信・ログ非出力 |
 | `test/helpers/soft-authenticator.mjs` / `test/helpers/fake-gas-auth.mjs` | ソフトウェア認証器(実 ES256 署名・CBOR attestation)/ 認証 API 契約に従うメモリ上の GAS(テストではない) |
-| `test/auth.browser.mjs` | 本番ビルドを一時起動し、毎回生成した認証情報と架空GASで認証・既存機能E2Eを実行するハーネス。実サービスへ接続しない |
+| `test/auth.browser.mjs` | 本番ビルドを一時起動し、毎回生成した秘密値・招待・パスキー(ソフトウェア認証器とCDPの仮想認証器)と架空GASで認証・既存機能E2Eを実行するハーネス。実サービスへ接続しない |
 
 ## データフロー(3層キャッシュ)
 
