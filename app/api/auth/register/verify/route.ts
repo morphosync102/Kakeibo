@@ -14,6 +14,10 @@ import { ACTIVE_COOKIE, activeCookieOptions, createActiveToken } from '@/lib/act
 // passkey atomically (one-time invite, one-time challenge), and the user gets
 // a passkey session (amr=pk) with the app lock's active cookie (§3.12).
 
+// GAS sends the LINE notice before it answers, so a slow LINE must not cut the
+// response of a passkey that is already stored.
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
     const env = process.env;
     const challengeCookie = (await cookies()).get(CHALLENGE_COOKIE)?.value;

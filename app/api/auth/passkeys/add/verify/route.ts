@@ -12,6 +12,10 @@ import { failureFromGas, NO_STORE, readJsonObject } from '@/lib/passkey-flow';
 // migration period was removed in U6). GAS authAddCredential checks the
 // actor's epoch, the one-time challenge and an existing passkey.
 
+// GAS sends the LINE notice before it answers, so a slow LINE must not cut the
+// response of a passkey that is already stored.
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
     const env = process.env;
     const jar = await cookies();

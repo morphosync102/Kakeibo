@@ -33,7 +33,7 @@ export async function postAuthJson(url: string, body: unknown = {}, fetchImpl: t
 }
 
 const API_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
-    InviteInvalid: '招待リンクが無効か、期限切れか、使用済みです。管理者に新しいリンクを依頼してください',
+    InviteInvalid: '招待リンクが無効か、期限切れか、使用済みです。登録できている場合は、ログイン画面から入れます。入れなければ、管理者に新しいリンクを依頼してください',
     CredentialExists: 'このパスキーは登録済みです',
     ChallengeInvalid: '時間が経ちすぎたか、別の画面で操作されました。もう一度お試しください',
     VerificationFailed: 'パスキーを確認できませんでした。もう一度お試しください',
