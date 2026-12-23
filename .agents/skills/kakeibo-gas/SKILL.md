@@ -89,6 +89,8 @@ Contract and error codes: `docs/SPECIFICATION.md` §4 「認証API」. Rules whe
 - Every auth write runs under the script lock and re-reads the sheets inside it. After writing
   `Auth_Users` call `clearAuthUsersCache()` before the lock is released. Changing a user's access
   (revocation, disable) must bump the epoch.
+- After a passkey was added (invite or `authAddCredential`), `notifyPasskeyAdded` pushes a notice to the user's own linked
+  LINE destination: outside the script lock, never throwing, never changing the response, logging fixed words only.
 - Store only the SHA-256 of invite tokens; the invite URL goes to the execution log only (`APP_ORIGIN`).
   Never log tokens, token hashes, the proxy key or public keys.
 - Nothing written to `Auth_*` may start with `= + - @`: validate free text (`validateSheetText`) and store

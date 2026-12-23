@@ -50,7 +50,7 @@ function createSheet(name, rows, events) {
   };
 }
 
-function loadGas({ profileStatus = 200 } = {}) {
+function loadGas({ profileStatus = 200, pushStatus = 200 } = {}) {
   const events = [];
   const logs = [];
   const sheetObjects = {};
@@ -60,6 +60,7 @@ function loadGas({ profileStatus = 200 } = {}) {
     LINE_CHANNEL_ACCESS_TOKEN: TOKEN, LINE_DESTINATION_MAIN: 'dummy-main-group', LINE_DESTINATION_YAHOO: 'dummy-yahoo-user',
   };
   const fetches = [];
+  const lock = { available: true };
   const clock = { now: Date.UTC(2026, 10, 8, 3, 0, 0) };
   const RealDate = Date;
   class FakeDate extends RealDate {
@@ -87,7 +88,7 @@ function loadGas({ profileStatus = 200 } = {}) {
         removeAll: (keys) => keys.forEach(k => store.delete(k)),
       }),
     },
-    LockService: { getScriptLock: () => ({ tryLock: () => { events.push('lock'); return true; }, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => { events.push('lock'); return lock.available; }, releaseLock: () => events.push('lock:released') }) },
     ContentService: { MimeType: { JSON: 'application/json' }, createTextOutput: (body) => ({ body, setMimeType: () => ({ body }) }) },
     GmailApp: {},
     PropertiesService: {
@@ -101,11 +102,13 @@ function loadGas({ profileStatus = 200 } = {}) {
     UrlFetchApp: {
       fetch: (url, options = {}) => {
         fetches.push({ url, options });
+        events.push(`fetch:${url.split('/').pop()}`);
         if (url.includes('/v2/bot/profile/')) {
           if (profileStatus === 'throw') throw new Error(`Exception: Request failed for ${url}`);
           return { getResponseCode: () => profileStatus, getContentText: () => (profileStatus === 200 ? JSON.stringify({ displayName: DISPLAY_NAME, userId: url.split('/').pop() }) : '{"message":"Not found"}') };
         }
-        return { getResponseCode: () => 200, getContentText: () => '{}' };
+        if (pushStatus === 'throw') throw new Error(`Exception: push to ${JSON.parse(options.payload).to} failed`);
+        return { getResponseCode: () => pushStatus, getContentText: () => (pushStatus === 200 ? '{}' : `{"message":"refused ${JSON.parse(options.payload).to}"}`) };
       },
     },
     Utilities: {
@@ -128,7 +131,7 @@ function loadGas({ profileStatus = 200 } = {}) {
   const yuki = { actorUserId: yukiId, actorEpoch: 0 };
   const adminActor = { actorUserId: admin.userId, actorEpoch: 0 };
   const snapshot = () => JSON.stringify(Object.fromEntries(Object.entries(sheetObjects).map(([k, s]) => [k, s.rows])));
-  return { gas: sandbox, events, logs, sheets: sheetObjects, store, props, fetches, clock, post, yuki, yukiId, adminActor, admin, snapshot };
+  return { gas: sandbox, events, logs, sheets: sheetObjects, store, props, fetches, clock, lock, post, yuki, yukiId, adminActor, admin, snapshot };
 }
 
 const sha256hex = (v) => createHash('sha256').update(String(v), 'utf8').digest('hex');
@@ -367,4 +370,107 @@ test('no secret, code, LINE userId, display name or token appears in logs, sheet
   const sheets = env.snapshot();
   for (const secret of [code, LINE_YUKI, LINE_OTHER, DISPLAY_NAME]) assert.ok(!sheets.includes(secret), `sheet leaks ${secret.slice(0, 6)}`);
   assert.ok(![...env.store.keys()].some(k => k.includes(LINE_YUKI) || k.includes(LINE_OTHER)), 'cache keys hash the LINE userId');
+});
+
+// ---------------------------------------------------------------- passkey-added notice (IMPROVEMENTS 8-1)
+
+const hashOf = (n) => sha256hex(`synthetic-challenge-${n}`);
+const credential = (n, label = 'iPhone') => ({
+  credentialId: Buffer.from(`synthetic-cred-${n}`).toString('base64url'),
+  publicKey: Buffer.from(`synthetic-key-${n}`).toString('base64url'),
+  counter: 0, transports: ['internal'], deviceType: 'multiDevice', backedUp: true, label,
+});
+// The token is only in the execution log
+function invite(env, user, purpose) {
+  const mark = env.logs.length;
+  env.gas.createInvite(user, purpose);
+  const line = env.logs.slice(mark).find(l => l.includes('/invite#'));
+  return sha256hex(line.slice(line.indexOf('#') + 1).trim().split(/\s/)[0]);
+}
+const consume = (env, tokenHash, n, label) => env.post({ action: 'authConsumeInviteAndAddCredential', tokenHash, challengeHash: hashOf(n), credential: credential(n, label) });
+const addPasskey = (env, actor, n, extra = {}) => env.post({ action: 'authAddCredential', ...actor, challengeHash: hashOf(n), credential: credential(n), ...extra });
+const pushes = (env) => env.fetches.filter(f => f.url.endsWith('/v2/bot/message/push')).map(f => JSON.parse(f.options.payload));
+const credentialRows = (env, userId) => env.sheets.Auth_Credentials.rows.filter(r => r[1] === userId).length;
+
+test('a passkey added by an invite or by the user is reported once to the user\'s own LINE, with unchanged responses', () => {
+  const env = loadGas();
+  env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+  const cases = [
+    [() => consume(env, invite(env, 'Yuki', 'register'), 1, 'iPhone'), 'iPhone', '招待リンク(初回登録)', 1],
+    [() => consume(env, invite(env, 'Yuki', 'recovery'), 2, 'Mac'), 'Mac', '招待リンク(復旧用)', 2],
+    [() => addPasskey(env, env.yuki, 3), 'iPhone', '設定画面の「パスキーを追加」', 3],
+  ];
+  const results = cases.map(([run, label, via, count], i) => {
+    const result = run();
+    const sent = pushes(env);
+    assert.equal(sent.length, i + 1, via);
+    assert.equal(sent[i].to, LINE_YUKI);
+    const text = sent[i].messages[0].text;
+    assert.ok(text.includes(`端末: ${label}\n`) && text.includes(`方法: ${via}\n`) && text.includes(`登録済みのパスキー: ${count}個`), text);
+    return result;
+  });
+  const user = { userId: env.yukiId, displayName: 'Yuki', sources: ['yuki', 'main'], homeSource: 'yuki', epoch: 0 };
+  assert.deepEqual(results, [{ success: true, user }, { success: true, user }, { success: true, credentialCount: 3 }]);
+});
+
+test('the notice is sent after the script lock is released', () => {
+  const env = loadGas();
+  env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+  const tokenHash = invite(env, 'Yuki', 'recovery');
+  for (const run of [() => consume(env, tokenHash, 1), () => addPasskey(env, env.yuki, 2)]) {
+    const mark = env.events.length;
+    assert.equal(run().success, true);
+    const events = env.events.slice(mark);
+    assert.ok(events.includes('lock:released'));
+    assert.ok(events.indexOf('fetch:push') > events.lastIndexOf('lock:released'), events.join(','));
+  }
+});
+
+test('no notice without an own linked destination: Yuki before linking, the admin, a value that is not a LINE userId', () => {
+  const env = loadGas();
+  assert.equal(consume(env, invite(env, 'Yuki', 'register'), 1).success, true);
+  env.props.LINE_DESTINATION_YUKI = 'C' + 'a'.repeat(32); // a group id set by hand
+  assert.equal(addPasskey(env, env.yuki, 2).success, true);
+  // even with well-formed main / yahoo destinations nothing goes to them
+  env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+  env.props.LINE_DESTINATION_MAIN = LINE_OTHER;
+  env.props.LINE_DESTINATION_YAHOO = LINE_OTHER;
+  assert.equal(consume(env, invite(env, env.admin.userId, 'recovery'), 3).success, true);
+  assert.equal(addPasskey(env, env.adminActor, 4).success, true);
+  assert.deepEqual(pushes(env), []);
+});
+
+test('a failed push never fails the registration and leaks nothing into the logs', () => {
+  for (const pushStatus of [500, 'throw']) {
+    const env = loadGas({ pushStatus });
+    env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+    assert.equal(consume(env, invite(env, 'Yuki', 'recovery'), 1).success, true);
+    assert.deepEqual(addPasskey(env, env.yuki, 2), { success: true, credentialCount: 2 });
+    assert.equal(credentialRows(env, env.yukiId), 2);
+    assert.equal(pushes(env).length, 2, 'tried once each, no retry');
+    assert.ok(env.logs.some(l => l.startsWith('warn:') && l.includes('could not be sent')));
+    assert.ok(!env.logs.some(l => l.includes(LINE_YUKI) || l.includes(TOKEN) || l.includes('refused')), 'no id, token or response body');
+  }
+  // anything else going wrong while preparing the notice is swallowed too
+  const env = loadGas();
+  env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+  env.gas.Utilities.formatDate = () => { throw new Error('synthetic failure'); };
+  assert.equal(consume(env, invite(env, 'Yuki', 'recovery'), 1).success, true);
+  assert.equal(credentialRows(env, env.yukiId), 1);
+});
+
+test('a refused registration sends no notice', () => {
+  const env = loadGas();
+  env.props.LINE_DESTINATION_YUKI = LINE_YUKI;
+  assert.deepEqual(addPasskey(env, env.yuki, 0), { error: 'NoExistingCredential' });
+  const tokenHash = invite(env, 'Yuki', 'register');
+  assert.equal(consume(env, tokenHash, 1).success, true);
+  const before = pushes(env).length;
+  assert.deepEqual(consume(env, tokenHash, 2), { error: 'InviteInvalid' });
+  assert.deepEqual(addPasskey(env, env.yuki, 1), { error: 'CredentialExists' });
+  assert.deepEqual(addPasskey(env, env.yuki, 3, { challengeHash: hashOf(1) }), { error: 'ChallengeReused' });
+  assert.deepEqual(addPasskey(env, { ...env.yuki, actorEpoch: 9 }, 4), { error: 'SessionRevoked' });
+  env.lock.available = false;
+  assert.deepEqual(addPasskey(env, env.yuki, 5), { error: 'Busy' });
+  assert.equal(pushes(env).length, before);
 });

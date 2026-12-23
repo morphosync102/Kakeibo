@@ -3079,7 +3079,8 @@ function authConsumeInviteAndAddCredential(params) {
   if (!isSha256Hex(params.tokenHash) || !isSha256Hex(params.challengeHash) || !credential) {
     return {error: 'Invalid input'};
   }
-  return runAuthWrite(() => {
+  let notice = null;
+  const result = runAuthWrite(() => {
     const users = loadAuthUsers();
     if (users.error) return users;
     const invites = loadAuthInvites();
@@ -3089,11 +3090,16 @@ function authConsumeInviteAndAddCredential(params) {
     if (!invite) return {error: 'InviteInvalid'};
     if (findCredentialRows(credentials, credential.credentialId).length > 0) return {error: 'CredentialExists'};
     if (!recordChallengeOnce(params.challengeHash)) return {error: 'ChallengeReused'};
+    const count = activeCredentialsOf(credentials, invite.user.userId).length;
     invites.set(invite.row, 'usedAt', new Date().toISOString());
     appendCredentialRow(credentials, invite.user.userId, credential);
     console.log(`Passkey registered via ${invite.purpose} invite for ${invite.user.userId}`);
+    notice = {user: invite.user, label: credential.label, via: invite.purpose, count: count + 1};
     return {success: true, user: toSessionUser(invite.user)};
   });
+  // After the lock is released: a slow LINE API never holds up other writes
+  if (notice) notifyPasskeyAdded(notice);
+  return result;
 }
 
 // passkeys/add/verify: a re-authenticated user adds a passkey. bootstrap
@@ -3105,7 +3111,8 @@ function authAddCredential(params) {
       (params.bootstrap !== undefined && typeof params.bootstrap !== 'boolean')) {
     return {error: 'Invalid input'};
   }
-  return runAuthWrite(() => {
+  let notice = null;
+  const result = runAuthWrite(() => {
     const users = loadAuthUsers();
     if (users.error) return users;
     const credentials = loadAuthCredentials();
@@ -3122,8 +3129,65 @@ function authAddCredential(params) {
     if (!recordChallengeOnce(params.challengeHash)) return {error: 'ChallengeReused'};
     appendCredentialRow(credentials, actor.user.userId, credential);
     console.log(`Passkey added for ${actor.user.userId}${params.bootstrap === true ? ' (bootstrap)' : ''}`);
+    notice = {user: actor.user, label: credential.label, via: 'add', count: count + 1};
     return {success: true, credentialCount: count + 1};
   });
+  if (notice) notifyPasskeyAdded(notice);
+  return result;
+}
+
+// --- Auth: passkey-added notice (design §2.4 / §3.9, IMPROVEMENTS 8-1) ---
+// After a passkey was added to a user (invite or "add passkey"), tell that
+// user on their own linked LINE: the destinations of their lineOptional
+// sources, normally set only by the user (authConfirmLineLink). Users without
+// a linked destination (the admin, Yuki before linking) get nothing.
+// Best effort, called after the script lock is released: it never throws (the
+// passkey is already stored; handleAuthAction would turn an exception into
+// AuthError) and logs fixed words and counts only (no LINE userId, no API
+// response body).
+const PASSKEY_NOTICE_VIA = Object.freeze({
+  register: '招待リンク(初回登録)',
+  recovery: '招待リンク(復旧用)',
+  add: '設定画面の「パスキーを追加」'
+});
+
+function getOwnLineDestinations(user) {
+  const props = PropertiesService.getScriptProperties();
+  const destinations = getLinkableSources(user)
+    .map(source => props.getProperty(getSourceConfig(source).lineKey))
+    .filter(value => typeof value === 'string' && LINE_USER_ID_PATTERN.test(value));
+  return destinations.filter((value, i) => destinations.indexOf(value) === i);
+}
+
+function buildPasskeyNoticeText(notice, now) {
+  return [
+    '家計簿: あなたのアカウントに新しいパスキーが登録されました。',
+    `日時: ${Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy/MM/dd HH:mm')}`,
+    `端末: ${notice.label}`,
+    `方法: ${PASSKEY_NOTICE_VIA[notice.via]}`,
+    `登録済みのパスキー: ${notice.count}個`,
+    '心当たりがない場合は、家計簿の「パスキー」画面で見覚えのないパスキーを失効してください。'
+  ].join('\n');
+}
+
+function notifyPasskeyAdded(notice) {
+  try {
+    const destinations = getOwnLineDestinations(notice.user);
+    if (destinations.length === 0) return;
+    const text = buildPasskeyNoticeText(notice, new Date());
+    let sent = 0;
+    destinations.forEach(to => {
+      try {
+        pushLineTextMessage(to, text);
+        sent++;
+      } catch (err) {
+        console.warn('Passkey-added notice could not be sent'); // the error may carry the API response
+      }
+    });
+    console.log(`Passkey-added notice for ${notice.user.userId}: ${sent}/${destinations.length} sent`);
+  } catch (err) {
+    console.warn('Passkey-added notice skipped (unexpected error)');
+  }
 }
 
 // The active credential row and its active user, or null

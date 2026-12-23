@@ -223,8 +223,11 @@ actorは常にセッションから付け、ブラウザーが送った`actorUse
   画面は`kakeibo_`のlocalStorageを消去して`/login?loggedOut=1`へ移ります(`logout()`。顔認証は自動で始めない)。操作は2回タップで確定し、最後の1つの失効は招待が必要になる旨を表示します。
 - 一覧の読み取りはNext.jsキャッシュの5分間、旧Cookieでも返り得ます(§4、設計書§5.7で許容。書き込みは即時に拒否)。
 - パスキーが1つだけのときは2つ目の登録を勧めます。
-- パスキー追加時のYukiのLINEへの通知(設計書§3.9)は未実装です。GASに通知用のアクションが無く(`authAddCredential`も通知しない)、
-  Next.jsはLINEのアクセストークンを常には持たないため、GAS側の対応(例: `authAddCredential`で本人の連携済み宛先へpush)を別タスクとします。
+- パスキー追加時の本人のLINEへの通知(設計書§3.9、IMPROVEMENTS 8-1): パスキーが追加されたとき(招待リンクでの登録 `authConsumeInviteAndAddCredential`、
+  設定画面の追加 `authAddCredential`)、GASはScript Lockを解放した後に、本人の連携済みの宛先(本人のsourceのうち`lineOptional`のもの。現状`LINE_DESTINATION_YUKI`)へ
+  日時・端末名・方法(初回登録/復旧用の招待/設定画面)・登録済みの数を送ります。招待の悪用に本人が気づけるようにするためです。
+  - 未連携の利用者と、`lineOptional`のsourceを持たない管理者には送りません。宛先がLINE userIdの形でなければ送りません。失効は通知しません。
+  - 送信の失敗は登録の結果にも応答にも影響しません(再送なし。ログは固定文言と件数だけ)。通知が来ないことは「追加が無かった」ことの保証にはなりません。
 
 #### LINE連携の画面とwebhook
 

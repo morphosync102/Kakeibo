@@ -284,7 +284,7 @@ deviceType、backedUp、label(例「iPhone」)、createdAt、lastUsedAt、revoke
   (epoch +1 で全セッション失効)→ 管理者が `createInvite(..., 'recovery')` → 新端末で登録。
   - 紛失端末は Face ID / パスコードが無いとパスキーを使えないが、ログイン済みセッション Cookie は epoch 失効まで有効なので即失効させる。
 - **Yuki のアカウントにパスキーが追加された時**、Yuki の LINE(連携済みなら)へ「新しい端末が登録されました」を送る
-  (管理者による招待悪用の可視化)。
+  (管理者による招待悪用の可視化)。実装(2026-12、IMPROVEMENTS 8-1): 招待での登録と設定画面の追加の両方で、GAS がロック解放後に best effort で送る。
 - 管理者自身が全パスキーを失った場合の非常口: 通常の招待と同じ GAS エディタ関数 `createInvite(<管理者>, 'recovery')`
   (有効期限は 10 分に短縮)。URL は実行ログにのみ出る(Google アカウント=シート所有者でしか実行できない)。
   `APP_PASSWORD` の再設定は非常口にしない(パスワードログインのコードは最終的に削除するため)。
