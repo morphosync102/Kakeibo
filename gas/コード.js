@@ -1566,6 +1566,9 @@ function extractOliveEmails() {
   if (threads.length === 0) return;
   const target = getVpassImportTarget();
   const built = buildVpassRows(GmailApp.getMessagesForThreads(threads), target.categoryMap);
+  if (built.labelNoItemsMessages > 0) {
+    console.warn(`extractOliveEmails: ${built.labelNoItemsMessages} notification(s) have the "ご利用日時" label but no transaction was read (format change?). Run debugRecentVpassParse().`);
+  }
   appendImportedRows(target.sheet, built.rows, VPASS_TARGET_SOURCE, 'Olive');
 }
 
@@ -1585,6 +1588,7 @@ function buildVpassRows(threadMessagesList, categoryMap, skipIds) {
   let messageCount = 0;
   let parsedMessages = 0;
   let skippedMessages = 0;
+  let labelNoItemsMessages = 0; // "ご利用日時" present but nothing read: a layout the parser misses
   for (const threadMessages of threadMessagesList) {
     for (const message of threadMessages) {
       messageCount++;
@@ -1592,8 +1596,10 @@ function buildVpassRows(threadMessagesList, categoryMap, skipIds) {
         skippedMessages++;
         continue;
       }
-      const items = parseVpassEmail(message.getPlainBody());
+      const body = message.getPlainBody();
+      const items = parseVpassEmail(body);
       if (items.length > 0) parsedMessages++;
+      else if (hasVpassDateLabel(body)) labelNoItemsMessages++;
       for (const item of items) {
         rows.push([
           item.date,
@@ -1607,7 +1613,14 @@ function buildVpassRows(threadMessagesList, categoryMap, skipIds) {
       }
     }
   }
-  return {rows: rows, messageCount: messageCount, parsedMessages: parsedMessages, skippedMessages: skippedMessages};
+  return {
+    rows: rows, messageCount: messageCount, parsedMessages: parsedMessages,
+    skippedMessages: skippedMessages, labelNoItemsMessages: labelNoItemsMessages
+  };
+}
+
+function hasVpassDateLabel(body) {
+  return normalizeVpassText(body).indexOf('ご利用日時') !== -1;
 }
 
 // Both formats; the new (2025-03+) format wins when it finds anything.
@@ -1622,6 +1635,9 @@ function parseVpassEmail(body) {
 // matching of Config still works on them).
 const VPASS_USAGE_SUFFIXES = Object.freeze(['買物', 'ショッピング', '公共料金', '公共料金等']);
 const VPASS_MAX_MERCHANT_LENGTH = 100;
+// Other labelled lines between the date and the amount (e.g. "ご利用カード：…")
+const VPASS_LABEL_LINE = /^(ご利用|利用|お支払|支払)[^：:\n]{0,10}[：:]/;
+const VPASS_FAR_AMOUNT_LINES = 4; // line breaks between the date and the amount (debug only)
 
 // Text of an HTML-ish notification as plain lines: tags removed (<br> and
 // block ends become line breaks), common entities decoded, table bars, NBSP
@@ -1662,6 +1678,12 @@ function stripVpassUsageSuffix(merchant) {
 // first "<amount>円", in whatever line layout. Returns
 // [{date: 'YYYY/MM/DD', merchant, amount}] (date part only; [] if nothing).
 function parseVpassBody(body) {
+  return parseVpassBodyDetailed(body).map(entry => entry.item);
+}
+
+// parseVpassBody plus the layout of each transaction as counts and flags only
+// (never values), for the debug functions: [{item, shape}]. Pure as well.
+function parseVpassBodyDetailed(body) {
   const text = normalizeVpassText(body);
   const header = /ご利用日時\s*[：:]\s*([0-9０-９]{4})\s*[\/年／\-]\s*([0-9０-９]{1,2})\s*[\/月／\-]\s*([0-9０-９]{1,2})\s*日?(?:\s*[0-9０-９]{1,2}\s*[:：]\s*[0-9０-９]{2}(?:\s*[:：]\s*[0-9０-９]{2})?)?/g;
   const headers = [];
@@ -1669,7 +1691,7 @@ function parseVpassBody(body) {
   while ((match = header.exec(text)) !== null) {
     headers.push({start: match.index, end: header.lastIndex, y: match[1], m: match[2], d: match[3]});
   }
-  const items = [];
+  const results = [];
   headers.forEach((h, i) => {
     const year = Number(toHalfWidthDigits(h.y));
     const month = Number(toHalfWidthDigits(h.m));
@@ -1681,22 +1703,28 @@ function parseVpassBody(body) {
     if (!amountMatch) return;
     const amount = parseInt(toHalfWidthDigits(amountMatch[1]).replace(/,/g, ''), 10);
     if (!Number.isFinite(amount) || amount <= 0) return;
-    const merchant = stripVpassUsageSuffix(segment.slice(0, amountMatch.index)
-      .split('\n')
-      .map(line => line.trim())
-      // other labelled lines (e.g. "ご利用カード：…") are not the merchant
-      .filter(line => line !== '' && !/^(ご利用|利用|お支払|支払)[^：:\n]{0,10}[：:]/.test(line))
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim());
+    const beforeAmount = segment.slice(0, amountMatch.index);
+    const lines = beforeAmount.split('\n').map(line => line.trim()).filter(line => line !== '');
+    const merchantLines = lines.filter(line => !VPASS_LABEL_LINE.test(line));
+    const joined = merchantLines.join(' ').replace(/\s+/g, ' ').trim();
+    const merchant = stripVpassUsageSuffix(joined);
     if (merchant === '' || merchant.length > VPASS_MAX_MERCHANT_LENGTH) return;
-    items.push({
-      date: `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`,
-      merchant: merchant,
-      amount: amount
+    results.push({
+      item: {
+        date: `${year}/${String(month).padStart(2, '0')}/${String(day).padStart(2, '0')}`,
+        merchant: merchant,
+        amount: amount
+      },
+      shape: {
+        merchantLines: merchantLines.length, // 1 expected; more = a time or unlabelled line got into the merchant
+        labelLinesDropped: lines.length - merchantLines.length,
+        usageSuffixRemoved: merchant !== joined,
+        amountOnOwnLine: beforeAmount.slice(beforeAmount.lastIndexOf('\n') + 1).trim() === '',
+        amountFarAway: beforeAmount.split('\n').length - 1 >= VPASS_FAR_AMOUNT_LINES // maybe a footer amount
+      }
     });
   });
-  return items;
+  return results;
 }
 
 // --- Vpass re-import (editor functions) ---
@@ -1776,7 +1804,7 @@ function runVpassReimport(name, since, dryRun, options) {
   const target = getVpassImportTarget();
   if (!target.sheet) throw new Error(`${name}: the yahoo data sheet is missing.`);
   const totals = {
-    threads: 0, messages: 0, alreadyImportedMessages: 0, parsedMessages: 0, transactions: 0,
+    threads: 0, messages: 0, alreadyImportedMessages: 0, parsedMessages: 0, labelNoItemsMessages: 0, transactions: 0,
     alreadyImported: 0, matchedManual: 0, added: 0, wouldAdd: 0, complete: false, dryRun: dryRun
   };
   const consumed = {};
@@ -1793,6 +1821,7 @@ function runVpassReimport(name, since, dryRun, options) {
       totals.messages += built.messageCount;
       totals.alreadyImportedMessages += built.skippedMessages;
       totals.parsedMessages += built.parsedMessages;
+      totals.labelNoItemsMessages += built.labelNoItemsMessages;
       totals.transactions += built.rows.length;
       const apply = () => {
         const plan = planVpassRows(readVpassExisting(target.sheet), built.rows, consumed);
@@ -1820,7 +1849,8 @@ function runVpassReimport(name, since, dryRun, options) {
   }
   const outcome = dryRun ? `${totals.wouldAdd} would be added` : `${totals.added} added`;
   console.log(`${name}: ${totals.threads} thread(s), ${totals.messages} message(s) (${totals.alreadyImportedMessages} already imported), ` +
-    `${totals.transactions} transaction(s) parsed from ${totals.parsedMessages} message(s), ${totals.alreadyImported} already imported, ` +
+    `${totals.transactions} transaction(s) parsed from ${totals.parsedMessages} message(s), ` +
+    `${totals.labelNoItemsMessages} message(s) with "ご利用日時" but nothing read, ${totals.alreadyImported} already imported, ` +
     `${totals.matchedManual} skipped as matching a hand-entered row (same date and amount), ${outcome}, ${totals.complete ? 'complete' : 'NOT complete (run again)'}.`);
   return totals;
 }
@@ -1847,8 +1877,9 @@ function reimportVpassSince202503() {
 }
 
 // Editor function: parses the latest Vpass notification and logs only what
-// was found (count, which format, whether each field is present / numeric),
-// never the values. For checking the mail format after a deploy.
+// was found (count, which format, whether each field is present / numeric, the
+// layout around it), never the values. "CHECK" marks a transaction whose
+// merchant or amount may have been taken from the wrong place.
 function debugLatestVpassParse() {
   const threads = GmailApp.search(VPASS_SEARCH_BASE, 0, 1);
   if (threads.length === 0) {
@@ -1857,7 +1888,8 @@ function debugLatestVpassParse() {
   }
   const messages = threads[0].getMessages();
   const body = messages[messages.length - 1].getPlainBody();
-  const newItems = parseVpassBody(body);
+  const detailed = parseVpassBodyDetailed(body);
+  const newItems = detailed.map(entry => entry.item);
   const items = newItems.length > 0 ? newItems : parseOliveBody(String(body || ''));
   const format = newItems.length > 0 ? 'new (ご利用日時)' : (items.length > 0 ? 'old (◇利用日)' : 'none');
   const text = normalizeVpassText(body);
@@ -1868,10 +1900,67 @@ function debugLatestVpassParse() {
       hasMerchant: typeof item.merchant === 'string' && item.merchant.trim() !== '',
       amountIsNumber: typeof item.amount === 'number' && Number.isFinite(item.amount)
     };
-    console.log(`  #${i + 1}: date ${check.hasDate ? 'yes' : 'NO'}, merchant ${check.hasMerchant ? 'yes' : 'NO'}, amount numeric ${check.amountIsNumber ? 'yes' : 'NO'}`);
+    console.log(`  #${i + 1}: date ${check.hasDate ? 'yes' : 'NO'}, merchant ${check.hasMerchant ? 'yes' : 'NO'}, amount numeric ${check.amountIsNumber ? 'yes' : 'NO'}` +
+      (detailed[i] ? `, ${describeVpassShape(detailed[i].shape)}` : '')); // old format: no layout
     return check;
   });
-  return {found: true, count: items.length, format: format, checks: checks};
+  if (items.length === 0) logVpassBodyHints('debugLatestVpassParse', body);
+  return {found: true, count: items.length, format: format, checks: checks, shapes: detailed.map(entry => entry.shape)};
+}
+
+function isSuspiciousVpassShape(shape) {
+  return shape.merchantLines !== 1 || shape.amountFarAway;
+}
+
+function describeVpassShape(shape) {
+  const yn = value => (value ? 'yes' : 'no');
+  return `merchant lines ${shape.merchantLines}, label lines dropped ${shape.labelLinesDropped}, ` +
+    `usage type removed ${yn(shape.usageSuffixRemoved)}, amount on own line ${yn(shape.amountOnOwnLine)}, ` +
+    `amount far away ${yn(shape.amountFarAway)}${isSuspiciousVpassShape(shape) ? '  <- CHECK' : ''}`;
+}
+
+// For a body nothing was read from: which of a fixed list of labels occur and
+// how the "<digits>円" tokens end. Logs only these constants and counts.
+const VPASS_HINT_LABELS = Object.freeze(['ご利用日時', 'ご利用日', 'ご利用先', 'ご利用店', 'ご利用金額', '金額', '利用先', '加盟店', '◇利用日']);
+
+function logVpassBodyHints(name, body) {
+  const text = normalizeVpassText(body);
+  const present = VPASS_HINT_LABELS.filter(label => text.indexOf(label) !== -1);
+  const count = pattern => (text.match(pattern) || []).length;
+  const yenAll = count(/[0-9０-９][0-9０-９,，]*\s*円/g);
+  const yenWordEnd = count(/[0-9０-９][0-9０-９,，]*\s*円(?=\s|$)/g);
+  console.log(`${name}: labels present [${present.join(', ')}], "<digits>円" ${yenAll} ` +
+    `(followed by a space or line end ${yenWordEnd}, by other text ${yenAll - yenWordEnd}), ${text.split('\n').length} line(s).`);
+}
+
+// Editor function: parses the newest `max` threads (default 20, 1 to 50) of
+// Vpass notifications and logs totals only. Writes nothing. Run it before the
+// re-import: "nothing read" and "to CHECK" should both be 0.
+function debugRecentVpassParse(max) {
+  const limit = Math.min(Math.max(Math.floor(Number(max)) || 20, 1), 50);
+  const totals = {messages: 0, newFormat: 0, oldFormat: 0, labelNoItems: 0, otherNoItems: 0, transactions: 0, suspicious: 0};
+  const threads = GmailApp.search(VPASS_SEARCH_BASE, 0, limit);
+  const messages = threads.length > 0 ? [].concat(...GmailApp.getMessagesForThreads(threads)) : [];
+  messages.forEach(message => {
+    const body = message.getPlainBody();
+    totals.messages++;
+    const detailed = parseVpassBodyDetailed(body);
+    if (detailed.length > 0) {
+      totals.newFormat++;
+      totals.transactions += detailed.length;
+      totals.suspicious += detailed.filter(entry => isSuspiciousVpassShape(entry.shape)).length;
+    } else if (parseOliveBody(String(body || '')).length > 0) {
+      totals.oldFormat++;
+    } else if (hasVpassDateLabel(body)) {
+      totals.labelNoItems++;
+      logVpassBodyHints(`debugRecentVpassParse #${totals.messages}`, body); // a running number, not a mail id
+    } else {
+      totals.otherNoItems++;
+    }
+  });
+  console.log(`debugRecentVpassParse: ${totals.messages} message(s): new format ${totals.newFormat} (${totals.transactions} transaction(s), ${totals.suspicious} to CHECK), ` +
+    `old format ${totals.oldFormat}, "ご利用日時" but nothing read ${totals.labelNoItems}, other ${totals.otherNoItems}.`);
+  return totals;
 }
 
 function parseOliveBody(body) {

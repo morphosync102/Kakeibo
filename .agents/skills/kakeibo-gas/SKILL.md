@@ -233,8 +233,10 @@ Vpass (三井住友カード / Olive, `statement@vpass.ne.jp`) parser: `parseVpa
 (`parseVpassBody`, pure: "ご利用日時：" blocks, any line layout, `|` / tag leftovers / NBSP / full-width spaces and
 digits tolerated, several transactions per mail, date part only as `YYYY/MM/DD`, usage-type suffix such as `（買物）`
 removed so merchants match the old format) falling back to the old format (`parseOliveBody`, "◇利用日："). Keep
-`parseVpassBody` free of Apps Script services (every parser may be selected by `ingestEmail`). Editor functions, in this order:
-`debugLatestVpassParse()` (logs counts and yes/no checks only) → `previewVpassReimport202503()` (dry run, no lock,
+`parseVpassBody` / `parseVpassBodyDetailed` (same items plus the layout as counts/flags) free of Apps Script services
+(every parser may be selected by `ingestEmail`). Editor functions, in this order:
+`debugRecentVpassParse()` (newest 20 threads, totals only; "nothing read" and "to CHECK" must be 0;
+`debugLatestVpassParse()` shows the layout of the newest mail) → `previewVpassReimport202503()` (dry run, no lock,
 no write) → `reimportVpassSince202503()` (= `reimportVpassSince('2025/03/01')`: page by page under the lock;
 MessageId dedup, so re-running adds nothing; a transaction whose date and amount equal a row NOT imported from a
 mail (MessageId not a Gmail hex id: `manual_…`, `fixed_…`, empty; income rows excluded) is skipped, one to one,

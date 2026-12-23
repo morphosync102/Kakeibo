@@ -109,7 +109,14 @@ function loadGas({ yahooData = [[...DATA_HEADER]], config = [['支払い先', '�
 
 const plain = value => JSON.parse(JSON.stringify(value));
 const { gas: pure } = loadGas();
-const parse = body => plain(pure.parseVpassBody(body));
+// Every body parsed in this file also checks that the detailed parser (debug
+// functions) sees exactly the same transactions
+const parse = (body) => {
+  const items = plain(pure.parseVpassBody(body));
+  assert.deepEqual(plain(pure.parseVpassBodyDetailed(body)).map(entry => entry.item), items);
+  return items;
+};
+const shapes = body => plain(pure.parseVpassBodyDetailed(body)).map(entry => entry.shape);
 const parseEither = body => plain(pure.parseVpassEmail(body));
 
 // ---------------------------------------------------------------- new format layouts
@@ -222,6 +229,7 @@ test('parseVpassBody is pure (no Apps Script service is touched)', () => {
   vm.createContext(sandbox);
   vm.runInContext(gasSource, sandbox);
   assert.deepEqual(plain(sandbox.parseVpassBody(NEW_STACKED)), [{ date: '2026/11/05', merchant: 'テスト商店', amount: 150 }]);
+  assert.equal(plain(sandbox.parseVpassBodyDetailed(NEW_STACKED)).length, 1);
 });
 
 // ---------------------------------------------------------------- trigger import
@@ -253,7 +261,7 @@ test('reimportVpassSince adds each message once (MessageId), under the lock, and
 
   const first = plain(gas.reimportVpassSince('2025/03/01'));
   assert.deepEqual(first, {
-    threads: 3, messages: 3, alreadyImportedMessages: 1, parsedMessages: 1, transactions: 2,
+    threads: 3, messages: 3, alreadyImportedMessages: 1, parsedMessages: 1, labelNoItemsMessages: 0, transactions: 2,
     alreadyImported: 0, matchedManual: 0, added: 2, wouldAdd: 0, complete: true, dryRun: false,
   });
   assert.equal(queries[0].query, 'from:statement@vpass.ne.jp subject:利用のお知らせ after:2025/03/01');
@@ -367,7 +375,7 @@ test('previewVpassReimport writes nothing, takes no lock and reports the same co
   const before = JSON.stringify(sheets.Yahoo_Data.rows);
   const preview = plain(gas.previewVpassReimport('2025/03/01'));
   assert.deepEqual(preview, {
-    threads: 3, messages: 3, alreadyImportedMessages: 1, parsedMessages: 1, transactions: 2,
+    threads: 3, messages: 3, alreadyImportedMessages: 1, parsedMessages: 1, labelNoItemsMessages: 0, transactions: 2,
     alreadyImported: 0, matchedManual: 1, added: 0, wouldAdd: 1, complete: true, dryRun: true,
   });
   assert.equal(JSON.stringify(sheets.Yahoo_Data.rows), before, 'no write');
@@ -440,4 +448,82 @@ test('preview and re-import both skip mails recorded in Import_Log for yahoo (a 
   assert.equal(preview.wouldAdd, 1, 'only the mail not logged for yahoo (a main entry does not count)');
   assert.equal(plain(gas.reimportVpassSince('2025/03/01')).added, preview.wouldAdd);
   assert.deepEqual(sheets.Yahoo_Data.rows.slice(1).map(r => r[4]), [mid(71)]);
+});
+
+// ---------------------------------------------------------------- layout diagnosis (values are never logged)
+
+const NORMAL = { merchantLines: 1, labelLinesDropped: 0, usageSuffixRemoved: true, amountOnOwnLine: true, amountFarAway: false };
+// Bodies that give a plausible but wrong transaction: every yes/no check passes, only the shape tells
+const TIME_IN_WORDS = 'ご利用日時：2026/11/05 22時55分\n架空商店（買物）\n150円';
+const EXTRA_LINE = 'ご利用日時：2026/11/05 22:55\n架空の利用者区分\n架空商店（買物）\n150円';
+const FOOTER_AMOUNT = 'ご利用日時：2026/11/05 22:55\n架空商店\n150円（税込）\n案内1\n案内2\n上限は 1,000円 です';
+const UNREADABLE = 'ご利用日時：2026/11/05 22:55\nご利用先：架空商店\n150円'; // the merchant is dropped as a labelled line
+
+test('parseVpassBodyDetailed describes the layout of each transaction', () => {
+  assert.deepEqual(shapes(NEW_STACKED), [NORMAL]);
+  assert.deepEqual(shapes('ご利用日時：2026/11/05 22:55\n架空商店（買物） 150円'), [{ ...NORMAL, amountOnOwnLine: false }]);
+  assert.deepEqual(shapes('ご利用日時：2026/11/05 22:55\nご利用カード：架空\n架空商店\n150円'), [{ ...NORMAL, labelLinesDropped: 1, usageSuffixRemoved: false }]);
+  assert.deepEqual(shapes(TIME_IN_WORDS), [{ ...NORMAL, merchantLines: 2 }]);
+  assert.deepEqual(shapes(EXTRA_LINE), [{ ...NORMAL, merchantLines: 2 }]);
+  assert.equal(shapes(FOOTER_AMOUNT)[0].amountFarAway, true);
+  assert.equal(parse(FOOTER_AMOUNT)[0].amount, 1000, 'the wrong amount the diagnosis is meant to reveal');
+});
+
+const LEAKS = ['架空', '150', '1,000', '1000', '2026/11/05', '22:55', '案内', '利用者区分'];
+const assertNoValues = logs => { for (const v of LEAKS) assert.ok(logs.every(line => !line.includes(v)), `${v}: ${logs.join(' | ')}`); };
+
+test('debugLatestVpassParse marks only suspicious transactions with CHECK and logs no value', () => {
+  for (const [body, suspicious] of [[NEW_STACKED, false], [TIME_IN_WORDS, true], [EXTRA_LINE, true], [FOOTER_AMOUNT, true]]) {
+    const { gas, logs } = loadGas({ gmail: gmailWith([[message('vp-shape', body)]]) });
+    const result = plain(gas.debugLatestVpassParse());
+    assert.deepEqual(result.checks, [{ hasDate: true, hasMerchant: true, amountIsNumber: true }], 'the old checks see nothing wrong');
+    assert.equal(result.shapes.length, 1);
+    assert.equal(logs.some(line => line.includes('CHECK')), suspicious, body);
+    assertNoValues(logs.filter(line => !line.includes('body '))); // the line with the body length may contain any digits
+  }
+});
+
+test('a body nothing is read from logs which known labels occur and how amounts end, nothing else', () => {
+  const { gas, logs } = loadGas({ gmail: gmailWith([[message('vp-none', UNREADABLE)]]) });
+  assert.equal(plain(gas.debugLatestVpassParse()).format, 'none');
+  const hint = logs.find(line => line.includes('labels present'));
+  assert.match(hint, /\[ご利用日時, ご利用日, ご利用先, 利用先\], "<digits>円" 1 \(followed by a space or line end 1, by other text 0\), 3 line/);
+  assertNoValues([hint]);
+});
+
+test('debugRecentVpassParse totals the newest threads without values and writes nothing', () => {
+  const queries = [];
+  const threads = [
+    [message(mid(1), NEW_STACKED), message(mid(2), TIME_IN_WORDS)], [message(mid(3), OLD_BODY)],
+    [message(mid(4), UNREADABLE)], [message(mid(5), 'お知らせのみ')],
+  ];
+  const { gas, logs, events } = loadGas({ gmail: gmailWith(threads, queries) });
+  assert.deepEqual(plain(gas.debugRecentVpassParse()), { messages: 5, newFormat: 2, oldFormat: 1, labelNoItems: 1, otherNoItems: 1, transactions: 2, suspicious: 1 });
+  assertNoValues(logs);
+  assert.ok(logs.every(line => !line.includes(mid(4)) && !line.includes('お知らせのみ')));
+  assert.deepEqual(events, [], 'no write, lock or cache');
+  for (const max of [0, 'x', 5, 7.9, 999, -3]) gas.debugRecentVpassParse(max);
+  assert.deepEqual(queries.map(q => q.max), [20, 20, 20, 5, 7, 50, 1]);
+  const none = loadGas({ gmail: gmailWith([]) });
+  assert.equal(plain(none.gas.debugRecentVpassParse()).messages, 0);
+});
+
+test('the trigger warns about a notification it could not read; preview and re-import count it', () => {
+  const threads = () => [[message(mid(60), UNREADABLE)], [message(mid(61), 'お知らせのみ')], [message(mid(62), NEW_STACKED)]];
+  const trigger = loadGas({ gmail: gmailWith(threads()) });
+  trigger.gas.extractOliveEmails();
+  const warning = trigger.logs.filter(line => line.includes('no transaction was read'));
+  assert.equal(warning.length, 1);
+  assert.match(warning[0], /1 notification\(s\)/);
+  assertNoValues(warning);
+  assert.equal(trigger.sheets.Yahoo_Data.rows.length, 2, 'the readable one is still imported');
+
+  const quiet = loadGas({ gmail: gmailWith([[message(mid(63), NEW_STACKED)]]) });
+  quiet.gas.extractOliveEmails();
+  assert.ok(!quiet.logs.some(line => line.includes('no transaction was read')));
+
+  const { gas, logs } = loadGas({ gmail: gmailWith(threads()) });
+  assert.equal(plain(gas.previewVpassReimport('2025/03/01')).labelNoItemsMessages, 1);
+  assert.equal(plain(gas.reimportVpassSince('2025/03/01')).labelNoItemsMessages, 1);
+  assert.equal(logs.filter(line => line.includes('1 message(s) with "ご利用日時" but nothing read')).length, 2);
 });

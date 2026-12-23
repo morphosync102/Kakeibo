@@ -326,8 +326,11 @@ Vercel から NAS へ移しても GAS を経由する限り体感はほぼ変わ
   - **対応(コード)**: 新形式の純粋関数パーサ `parseVpassBody` と新旧両対応の `parseVpassEmail`、事前確認 `previewVpassReimport` /
     `previewVpassReimport202503`(書き込みなし)、再取込 `reimportVpassSince` / `reimportVpassSince202503`(手入力行と日付・金額が一致する明細は
     1対1でスキップ、ページごとにロック内で追記、約4.5分で中断し再実行で続きから)、形式確認 `debugLatestVpassParse`(SPECIFICATION §5「三井住友カード」)。
+  - **形の診断: ブランチ `feat/backlog-8-gas` で実装済み・未デプロイ(2026-12-24)**: 別の行を店名や金額として読んでも「すべて yes」になる穴をふさぐため、
+    `debugLatestVpassParse` に読み取り位置の形と `CHECK` を追加、`debugRecentVpassParse()`(最新20スレッドの集計)を新設、読めなかった通数をトリガーの警告と
+    preview / 再取込の件数に追加。パーサの出力は変えていない(実際の形をログで確かめてから直す)。
   - **残り(ユーザー作業、GAS デプロイ後)**: `getPlainBody()` の実際の改行位置は未確認のため、
-    `debugLatestVpassParse()`(1件以上・日付/店名/金額 yes)→ `previewVpassReimport202503()`(取込件数と手入力一致のスキップ数を確認)→
+    `debugRecentVpassParse()`(「nothing read」「to CHECK」が 0)→ `previewVpassReimport202503()`(取込件数と手入力一致のスキップ数を確認)→
     `reimportVpassSince202503()`(「NOT complete」なら再実行)→ 個人用の明細で数件を目視確認。
     取れない場合は実行ログ(値は出ない)を共有してもらい、パーサを調整する。利用区分が `（買物）` 等以外の表記なら `VPASS_USAGE_SUFFIXES` に追加。
   - 注意: 管理者以外の人のカード通知を管理者 Gmail へ転送すると管理者の家計簿に入るため転送しない(SPECIFICATION §5 の注意)。
