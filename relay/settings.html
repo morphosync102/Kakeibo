@@ -209,7 +209,7 @@
     call('relayRetryHeld', [], function () { show('保留を解除しました。次の回に送り直します。', 'ok'); });
   });
   el('resendProcessed').addEventListener('click', function () {
-    if (!window.confirm('直近のメールを家計簿へ送り直しますか?(取込済みの明細は二重になりません)')) return;
+    if (!window.confirm('直近のメールを家計簿へ送り直しますか?(取込済みの明細は二重になりません。手で入力した明細は二重になることがあります)')) return;
     call('relayResendProcessed', [], function () { show('次の回から送り直します。', 'ok'); });
   });
   el('stop').addEventListener('click', function () {
