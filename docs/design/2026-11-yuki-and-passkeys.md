@@ -768,8 +768,8 @@ SPECIFICATION §8 は「GAS 変更と UI 変更は同じ push に含めてかま
 
 ### 8.6 E2E(ユーザー環境、実機)
 
-`npm run test:e2e` の既存シナリオ(`test/auth.browser.mjs`)はパスワード前提のため、仮想認証器
-(Chrome DevTools Protocol の WebAuthn ドメイン)を使う版に置き換える。加えて実機 iPhone で:
+`npm run test:e2e`(`test/auth.browser.mjs`)は仮想認証器(Chrome DevTools Protocol の WebAuthn ドメイン)で
+招待登録・ログアウト・自動ログインを通す(2026-12-24 にパスワード前提の版から置換)。加えて実機 iPhone で:
 招待登録(Safari)→ ホーム画面追加 → ホーム画面アプリでログイン → 各画面 → ログアウト → 別ユーザーでログイン時に前ユーザーの
 キャッシュが表示されないこと、を手動確認する。
 
@@ -990,7 +990,7 @@ push の分け方(§7.2): このリリースは SPECIFICATION §8 の「GAS と 
 
 | # | 内容 | 規模 |
 | --- | --- | --- |
-| U6 | パスワードログイン・v1 互換の削除、E2E を仮想認証器版へ置換。**実施済み(2026-11)**: パスワードログイン・bootstrap のコード無効化(§3.10 手順6)。あわせて招待画面のアプリ内ブラウザ修正(§3.11)とアプリロック(§3.12)。**残り**: E2E(`test/*.browser.mjs`)の仮想認証器版への置換 | S |
+| U6 | パスワードログイン・v1 互換の削除、E2E を仮想認証器版へ置換。**実施済み(2026-11)**: パスワードログイン・bootstrap のコード無効化(§3.10 手順6)。あわせて招待画面のアプリ内ブラウザ修正(§3.11)とアプリロック(§3.12)。E2E(`test/*.browser.mjs`)の仮想認証器版への置換(2026-12-24) | S |
 | G5 | `AUTHZ_ENFORCE` 未設定時の互換と `PROXY_SECRET` 未設定時の素通しを削除(IMPROVEMENTS 4-1 完了)。U6 と別 push で GAS 先行 | S |
 
 ドキュメント: 各ステップで SPECIFICATION・CODEMAP を更新し、完了時に IMPROVEMENTS に記録する。

@@ -1020,12 +1020,17 @@ ES256鍵を生成し、attestation(`none`)・assertionを実際に組み立て�
 集計・検索の純粋関数は`test/expense-analysis.test.mjs`で検証します（TypeScriptを直接実行できるNode.js 22.18以降）。
 ブラウザー回帰は実データを使わず全明細APIを架空データに差し替えます。
 `npm run build`後に`npm run test:e2e`を実行します。テストが一時的なローカルサーバーと
-架空のGAS接続先を起動し、実行ごとに生成するパスワード・署名鍵をメモリ内だけで使用して終了時に停止します。
-インストール済みChromeを使用し、`PLAYWRIGHT_CHANNEL`でブラウザーを変更できます。
-未認証・旧形式・改ざん・期限切れCookieの拒否、正規ログイン、認証前にGASを呼ばないことも検証します。
+架空のGAS接続先を起動し、実行ごとに生成する署名鍵・GAS用の秘密値・招待トークンをメモリ内だけで使用して終了時に停止します。
+インストール済みChromeを一時プロファイルのヘッドレスで使用し、`PLAYWRIGHT_CHANNEL`で他のChromium系に変更できます
+(仮想認証器にChrome DevTools Protocolを使うためChromium限定)。WebAuthnのRP IDにIPアドレスは使えないので`localhost`で起動します。
+
+- Node側(ソフトウェア認証器): 未認証・旧形式・改ざん・期限切れCookieの拒否、認証前にGASを呼ばないこと、廃止したパスワードログインの404、
+  未登録・署名の合わないパスキーの拒否、パスキーでの正規ログインとCookie属性、アプリロック(セッションCookieだけでは開けない)、
+  GASへのリクエストに秘密値が、明細APIにはさらに利用者が付くこと。
+- ブラウザー側(仮想認証器): 招待リンクからの登録 → ログアウト(自動でログインし直さない)→ ログイン画面の自動開始でログインし元の画面へ戻ること。
+
 両sourceの統計・検索・編集・削除・認証と、320×568／390×844／844×390のモーダル操作を検証します。
-**注意(U6)**: `test/auth.browser.mjs`・`test/statistics-search.browser.mjs`はまだパスワードログイン(`/api/auth/verify`)でログインしており、
-U6以降は失敗します。仮想認証器(WebAuthn)版への置き換えが残作業です(設計書§11 U6、IMPROVEMENTS 8-2)。
+E2EはCI(`deploy.yml`)では実行しません。認証・画面を変えたら手元で実行します。iPhoneのSafari・ホーム画面アプリ・Face IDの挙動は対象外です(設計書§8.6)。
 
 ### デプロイ(`.github/workflows/deploy.yml`)
 
