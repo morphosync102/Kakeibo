@@ -147,7 +147,7 @@ export default function CalendarView({ source }: CalendarViewProps) {
 
     return (
         <main
-            className={clsx("min-h-screen pb-[calc(7rem+env(safe-area-inset-bottom))] overflow-x-hidden transition-colors", bgColor)}
+            className={clsx("min-h-screen pt-[env(safe-area-inset-top)] pb-[calc(7rem+env(safe-area-inset-bottom))] overflow-x-hidden transition-colors", bgColor)}
         >
             <SourceSwitcher source={source} />
             <div className={clsx('flex gap-2 p-4', textColor)}>

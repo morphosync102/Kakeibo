@@ -127,7 +127,7 @@ export default function LoginForm() {
     }, [optionsReady, passkeySupported, inAppBrowser, loggedOut, loginWithPasskey]);
 
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 p-4">
+        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 px-4 safe-area-y">
             <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-sm">
                 <div className="text-center mb-8">
                     <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">

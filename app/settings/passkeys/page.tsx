@@ -164,7 +164,7 @@ export default function PasskeysPage() {
         `text-sm px-3 py-1 rounded-lg border ${armed ? "bg-red-600 border-red-600 text-white" : "border-red-300 text-red-600"}`;
 
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 p-4">
+        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 px-4 safe-area-y">
             <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-sm space-y-6">
                 <h1 className="text-xl font-bold text-gray-800 text-center">パスキー</h1>
 

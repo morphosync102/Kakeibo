@@ -44,7 +44,7 @@ UIのsourceレジストリは`lib/sources.ts`(id・ラベル・画面ルート�
 
 ### アクセシビリティ(2026-12-09)
 
-- `<html lang="ja">`。拡大・縮小を禁止します(2026-12-19 本人の希望。操作中に意図せず拡大して操作しにくいため): viewportに`maximumScale: 1`・`minimumScale: 1`・`userScalable: false`、`html`/`body`に`touch-action: manipulation`(ダブルタップの拡大を止める)、`components/ZoomGuard.tsx`がiOSのピンチ(`gesturestart`/`gesturechange`/`gestureend`と2本指の`touchmove`)を止める。1本指のスクロールとスワイプは止めない。`viewportFit: "cover"`で、上部はヘッダーの`safe-area-top`、下部は各画面の下余白(`7rem + env(safe-area-inset-bottom)`)で下部ナビ・ホームインジケータを避けます。
+- `<html lang="ja">`。拡大・縮小を禁止します(2026-12-19 本人の希望。操作中に意図せず拡大して操作しにくいため): viewportに`maximumScale: 1`・`minimumScale: 1`・`userScalable: false`、`html`/`body`に`touch-action: manipulation`(ダブルタップの拡大を止める)、`components/ZoomGuard.tsx`がiOSのピンチ(`gesturestart`/`gesturechange`/`gestureend`と2本指の`touchmove`)を止める。1本指のスクロールとスワイプは止めない。`viewportFit: "cover"`で、上部はヘッダーの`safe-area-top`(ホーム・管理)、ヘッダーのないカレンダー・統計は`main`の`pt-[env(safe-area-inset-top)]`、中央寄せの画面(ログイン・ロック画面、招待、パスキー・LINE設定)は`safe-area-y`(上下とも`1rem + env(safe-area-inset-*)`)、明細の詳細モーダルは上下の余白と最大高さで、下部は各画面の下余白(`7rem + env(safe-area-inset-bottom)`)で下部ナビ・ホームインジケータを避けます。トースト(sonner)は`offset`/`mobileOffset`(600px以下)の上端に`env(safe-area-inset-top)`を足し、ステータスバーに重ねません(2026-12-30)。
 - アイコンだけのボタンには`aria-label`を付け、押せる明細行・カレンダーの日付は`button`要素にします。入力欄は`label`の`htmlFor`か`aria-label`で名前を持ちます。
 
 ### テーマ

@@ -10,6 +10,13 @@
   padding-top: calc(1rem + env(safe-area-inset-top));
 }
 
+/* Centered full-screen pages (login, invite, settings): 1rem plus the notch /
+   home indicator. Use with px-* (not p-* / py-*). */
+@utility safe-area-y {
+  padding-top: calc(1rem + env(safe-area-inset-top));
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
 @utility scrollbar-hide {
   scrollbar-width: none;
   -ms-overflow-style: none;

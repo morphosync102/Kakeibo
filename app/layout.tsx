@@ -28,6 +28,13 @@ export const viewport: Viewport = {
   themeColor: "#ffffff",
 };
 
+// sonner places the toasts 24px (16px at <=600px wide, mobileOffset) from the
+// viewport edge. With viewportFit "cover" that is under the status bar, so the
+// "追加しました" toast was hidden behind the clock (2026-12-30). Only top is set;
+// the other sides keep sonner's defaults.
+const TOAST_OFFSET = { top: "calc(24px + env(safe-area-inset-top))" };
+const TOAST_MOBILE_OFFSET = { top: "calc(16px + env(safe-area-inset-top))" };
+
 export const metadata: Metadata = {
   title: "Kakeibo",
   description: "Personal Expense Tracker",
@@ -54,7 +61,7 @@ export default function RootLayout({
         {children}
         <AppLockGuard />
         <ZoomGuard />
-        <Toaster richColors position="top-center" />
+        <Toaster richColors position="top-center" offset={TOAST_OFFSET} mobileOffset={TOAST_MOBILE_OFFSET} />
       </body>
     </html>
   );

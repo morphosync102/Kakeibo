@@ -101,7 +101,7 @@ export default function LineLinkPage() {
     const buttonClass = "w-full bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold shadow transition-all active:scale-95 disabled:opacity-70";
 
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-pink-50 p-4">
+        <div className="flex flex-col items-center justify-center min-h-screen bg-pink-50 px-4 safe-area-y">
             <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-sm space-y-4">
                 <h1 className="text-xl font-bold text-gray-800 text-center">LINE 連携</h1>
                 <p className="text-gray-600 text-sm">月次レポートを受け取る LINE を設定します。</p>

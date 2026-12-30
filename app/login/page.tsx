@@ -5,7 +5,7 @@ import LoginForm from "./LoginForm";
 // §11 U6). Also the app lock screen (?reason=locked, §3.12).
 export default function LoginPage() {
     return (
-        <Suspense fallback={<div>Loading...</div>}>
+        <Suspense fallback={<div className="min-h-screen px-4 safe-area-y">Loading...</div>}>
             <LoginForm />
         </Suspense>
     );

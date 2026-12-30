@@ -104,7 +104,7 @@ export default function InvitePage() {
     };
 
     return (
-        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 p-4">
+        <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 px-4 safe-area-y">
             <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-sm space-y-4">
                 <h1 className="text-xl font-bold text-gray-800 text-center">パスキーの登録</h1>
 
