@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import AppLockGuard from "@/components/AppLockGuard";
 import ZoomGuard from "@/components/ZoomGuard";
+import { TOAST_MOBILE_OFFSET, TOAST_OFFSET } from "@/lib/toast-offset";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -27,13 +28,6 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: "#ffffff",
 };
-
-// sonner places the toasts 24px (16px at <=600px wide, mobileOffset) from the
-// viewport edge. With viewportFit "cover" that is under the status bar, so the
-// "追加しました" toast was hidden behind the clock (2026-12-30). Only top is set;
-// the other sides keep sonner's defaults.
-const TOAST_OFFSET = { top: "calc(24px + env(safe-area-inset-top))" };
-const TOAST_MOBILE_OFFSET = { top: "calc(16px + env(safe-area-inset-top))" };
 
 export const metadata: Metadata = {
   title: "Kakeibo",

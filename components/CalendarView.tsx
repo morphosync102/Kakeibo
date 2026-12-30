@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import BottomNav from '@/components/BottomNav';
 import SourceSwitcher from '@/components/SourceSwitcher';
+import SafeAreaTopBand from '@/components/SafeAreaTopBand';
 import ExpenseDetailModal from './ExpenseDetailModal';
 import { swipeMonthDelta, type Point } from '@/lib/gestures';
 import { isIncome } from '@/lib/expense-analysis';
@@ -149,6 +150,7 @@ export default function CalendarView({ source }: CalendarViewProps) {
         <main
             className={clsx("min-h-screen pt-[env(safe-area-inset-top)] pb-[calc(7rem+env(safe-area-inset-bottom))] overflow-x-hidden transition-colors", bgColor)}
         >
+            <SafeAreaTopBand isDarkMode={isDarkMode} />
             <SourceSwitcher source={source} />
             <div className={clsx('flex gap-2 p-4', textColor)}>
                 <button aria-pressed={view === 'calendar'} onClick={() => setView('calendar')} className={clsx('flex-1 rounded-xl py-3', view === 'calendar' && accent.segmentActive)}>カレンダー</button>
