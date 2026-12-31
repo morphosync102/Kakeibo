@@ -40,3 +40,9 @@ test('the manage view sends months on add and delete and shows them in the list'
   assert.match(manageSource, /aria-pressed=\{newItem\.months\.includes\(m\)\}/, 'month toggles expose their state');
   assert.match(manageSource, /min-h-11/, 'toggles are at least 44pt tall');
 });
+
+test('all 12 months read as every month; a note warns about days 29-31 when months are chosen', () => {
+  assert.equal(formatFixedCostMonths(ALL_MONTHS), '毎月');
+  assert.match(manageSource, /1〜28日/);
+  assert.match(manageSource, /newItem\.months\.length > 0 && Number\(newItem\.day\) > 28/);
+});

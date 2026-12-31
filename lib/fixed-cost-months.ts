@@ -7,7 +7,7 @@ export const ALL_MONTHS: readonly number[] = Object.freeze([1, 2, 3, 4, 5, 6, 7,
 // "毎月", "6月・12月", or a warning for an unreadable value
 export function formatFixedCostMonths(months: readonly number[] | null | undefined): string {
     if (months === null) return '対象の月が読めません(登録されません)';
-    if (!Array.isArray(months) || months.length === 0) return '毎月';
+    if (!Array.isArray(months) || months.length === 0 || months.length >= 12) return '毎月'; // GAS stores all 12 as every month
     return [...months].sort((a, b) => a - b).map(m => `${m}月`).join('・');
 }
 
@@ -28,6 +28,6 @@ export function hasFixedCostName(list: readonly { name: unknown }[], name: strin
 export function fixedCostAddErrorMessage(message: string): string {
     if (message === 'Duplicate name') return '同じ名前の定期設定があります。別の名前にしてください(例: NISA取り崩し)';
     if (message === 'Invalid months') return '対象の月が正しくありません';
-    if (message === 'Months column in use') return 'シートのF列が別の用途で使われているため、対象の月を保存できません';
+    if (message === 'Months column in use') return 'シートのF列にほかの値(メモなど)があるため、対象の月を保存できません。F列を空けてください';
     return '追加に失敗しました';
 }

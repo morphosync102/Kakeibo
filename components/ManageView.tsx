@@ -578,6 +578,11 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
                                     </button>
                                 )}
                             </div>
+                            {newItem.months.length > 0 && Number(newItem.day) > 28 && (
+                                <p className="mt-1 text-xs text-amber-600">
+                                    月を選んだ定期設定は、自動登録が失敗すると次の対象月まで入りません。29日以降(月末)は取り戻せないことがあるため、1〜28日がおすすめです。
+                                </p>
+                            )}
                         </fieldset>
 
                         <input
