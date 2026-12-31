@@ -343,6 +343,8 @@ actorは常にセッションから付け、ブラウザーが送った`actorUse
 - 収入・支出を手動登録できます。
 - 固定費を追加・削除できます。
 - 固定費はGASの日次トリガーで、設定日(月末を超える日は月末)の当月明細として1回だけ追加されます。飛んだ日は同月内で補完します。
+- 固定費には任意で「対象の月」(1〜12の複数選択。例 6月・12月)を指定でき、指定した月だけ追加されます。未指定は毎月(2026-12-31から)。
+  一覧には「6月・12月 1日」のように、未指定は「毎月 1日」と表示します。同じsourceに同じ名前の固定費は追加できません(§4 `Duplicate name`)。
 
 ## 3. データモデル
 
@@ -411,6 +413,14 @@ H列はUUID形式(`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`)の値だけをRowIdと
 | C | Amount | 金額 |
 | D | Day | 毎月の登録日 |
 | E | Category | カテゴリ |
+| F | Months | 対象の月(任意、2026-12-31から)。`6,12`のような1〜12のカンマ区切り(書式なしテキスト)。空は毎月 |
+
+F列は**F1が見出し`Months`のときだけ**読みます(大文字小文字は問わない)。F1が空・別の内容なら全行を毎月として扱うため、
+F列を別の用途に使っていたシートや、列を足す前の行は今までどおり毎月です。見出しは人が足す必要はなく、
+`addFixedCost`が対象の月つきで追加するときにF1が空なら`Months`を書きます(F1に別の内容があれば`Months column in use`で何も書きません)。
+シートで直接入力する場合は、F1に`Months`を入れ、F列を「書式なしテキスト」にしてから`6,12`と入れます(数値の書式だと`612`に変わることがある)。
+1つの月なら数値の`6`でも読めます。`、`・`，`・空白区切りも読みます。読めない値(`612`、日付、`June`、範囲外・重複)の行は
+**どの月にも追加せず**、実行ログに警告を出します(一覧では`months: null`)。
 
 ### 認証シート(Auth_Users / Auth_Credentials / Auth_Invites / Auth_LineLinks)
 
@@ -664,8 +674,8 @@ APIルートの`maxDuration`は60秒です(クライアントの書き込みタ�
 | `updateTransactionDate` | 対象sourceの厳密一致明細1件の日付更新 | id, currentDate, merchant, amount, date, [rowId] |
 | `updateTransaction` | 対象sourceの厳密一致明細1件の金額・店舗名・カテゴリ更新(いずれか1つ以上) | id, currentDate, currentMerchant, currentAmount, [amount, merchant, category], [rowId] |
 | `updateCategory` | カテゴリ共有グループ(`main`+`yahoo` / `yuki`)のうち利用者が権限を持つsourceの同一店舗カテゴリとConfig更新(下記) | merchant, category |
-| `addFixedCost` | 対象sourceへ固定費1件追加 | type, name, amount, day, category |
-| `deleteFixedCost` | 対象sourceの固定費1件削除。type/name/amount/dayを渡すと照合削除(idの行が一致すればその行、しなければ全行から最初の一致行、なければ`Fixed cost not found`)。idのみなら旧来の行番号指定 | [id], [type, name, amount, day, category] |
+| `addFixedCost` | 対象sourceへ固定費1件追加 | type, name, amount, day, category, [months] |
+| `deleteFixedCost` | 対象sourceの固定費1件削除。type/name/amount/dayを渡すと照合削除(idの行が一致すればその行、しなければ全行から最初の一致行、なければ`Fixed cost not found`)。monthsは送ったときだけ照合に使う。idのみなら旧来の行番号指定 | [id], [type, name, amount, day, category, months] |
 
 上の表がプロキシ経由で呼べる`WRITE_ACTIONS`のすべてです。GASには別に、中継スクリプト専用の`ingestEmail`(`INGEST_SECRET`で認証、
 プロキシ非経由、`PROXY_SECRET`の照合より前に分岐)があります(§5「カード通知の受け付け」)。
@@ -677,6 +687,12 @@ APIルートの`maxDuration`は60秒です(クライアントの書き込みタ�
   typeは省略(=`Expense`)・`Expense`・`Income`以外は`Invalid type`、categoryは文字列・200文字以内以外は`Invalid category`。
   収入でcategoryが空なら`未分類`。
 - `addFixedCost`: typeとamountは上と同じ、nameは空・201文字以上なら`Invalid name`、dayは1〜31の整数(数値文字列可)以外は`Invalid day`。
+  monthsは任意で、1〜12の整数の配列(数字の文字列可)か`"6,12"`のような文字列。省略・`null`・空文字・空配列は毎月(F列に何も書かない)。
+  範囲外・整数以外・重複・13個以上・それ以外の型は`Invalid months`。昇順に並べて`6,12`の形でF列に書式なしテキストとして保存します。
+  同じsourceのFixedシートに、前後の空白を除いて同じ名前(B列)の行が既にあれば`Duplicate name`(旧UIからの追加も同じ)。
+  固定費の明細ID`fixed_<YYYYMM>_<名称>_<source>`は名前で決まり、同名が2行あると同じ月に1行しか入らないためです
+  (例: 毎月の「NISA」と年2回の取り崩しは別の名前にする)。IDの書式は既存データと`Import_Log`の互換のため変えません。
+  シートを直接編集して既に同名の行がある場合は、上の行だけを追加し、実行ログに警告を出します。
 - `updateTransaction`: categoryは上と同じ、merchantは201文字以上も`Invalid merchant`。
 - `updateCategory`: merchant(空・201文字以上)は`Invalid merchant`、category(空・200文字超)は`Invalid category`。
 - `= + - @`で始まる文字列(店舗名・カテゴリ・固定費名、取込メールの店舗名、固定費の自動登録で写す名称・カテゴリ)は、先頭に`'`を付けて書き込みます。
@@ -688,7 +704,12 @@ GASはJSONで`{ success: true, ... }`または`{ error: "..." }`を返します�
 Next.js POSTプロキシは、固定費系actionは`fixedCosts`タグ、それ以外は`expenses`タグを
 完了後に再検証します(`revalidateTag(tag, { expire: 0 })`)。
 
-`deleteFixedCost`はUIから`id`と照合フィールド(type/name/amount/day/category)を送ります。
+`deleteFixedCost`はUIから`id`と照合フィールド(type/name/amount/day/category)を送ります。対象の月に対応したUIは
+一覧で受け取った`months`(配列)も送り、GASは並び順を問わず行のF列と比べます(空配列は毎月の行に一致)。
+`months`が無い・`null`の要求(旧UI、一覧で読めない値だった行)は月を照合せず、従来どおり削除できます。不正な`months`は`Invalid months`。
+
+固定費一覧(GET `getFixedCosts`)の各要素は`id`、`type`、`name`、`amount`、`day`、`category`に加え、
+`months`(昇順の数値配列。`[]`は毎月、`null`はF列が読めず追加されない行)を含みます。旧UIは`months`を無視します。
 
 `updateCategory`の対象source = 要求sourceのカテゴリ共有グループ ∩ actorの`sources`
 (actor無しの旧クライアントはグループ全体)。対象sourceのDataとConfigだけを書き換え、対象sourceのキャッシュだけを無効化します。
@@ -903,6 +924,8 @@ IDは`fixed_<YYYYMM>_<名称>_<source>`(従来と同じ書式)で、同月の重
 
 - 登録日(2026-12-09、IMPROVEMENTS 6-1): 設定日`day`(1〜31の整数。それ以外の行は無視)の当月の日は`min(day, 月末)`です
   (29〜31日指定は短い月の月末に登録)。IDがDataにも`Import_Log`(同じsource)にも無い行を、**登録日の日付で**追加します。
+- 対象の月(2026-12-31): F列`Months`(§3)に月がある行は、当月がその中にある月だけ扱います。対象外の月はIDを作らず
+  `Import_Log`にも記録しません(その月は行が無いのと同じ)。補完も当月の中だけなので同じ判定です。F列が空・見出しが無い行は毎月です。
 - 処理済みの日: Script Property`FIXED_COSTS_DONE_<SOURCE>`(例`FIXED_COSTS_DONE_MAIN`、値`YYYYMMDD`)に最後に処理した日を保存し、
   各実行は**その翌日から今日まで**の登録日だけを扱います。トリガーが失敗・ロック待ちで飛んだ日は同月の次の実行で補完され、
   月の途中で追加・名称変更した固定費が過去の日付で登録されることはありません(次の登録日から)。

@@ -97,6 +97,13 @@ const SOURCE_SHEET_HEADERS = Object.freeze({
 // after Type (G) so column-number based code keeps working. MessageId (E) stays:
 // it is shared by rows from the same email and used for import de-duplication.
 const ROW_ID_COLUMN = 8; // H
+
+// Fixed / Yahoo_Fixed / Yuki_Fixed column F: the months a fixed cost is added
+// in ("6,12", plain text). Read only when F1 is the header "Months", so a sheet
+// whose column F holds something else keeps every row monthly. Empty = every
+// month (rows written before the column existed). See parseFixedCostMonths.
+const FIXED_MONTHS_COLUMN = 6; // F
+const FIXED_MONTHS_HEADER = 'Months';
 const ROW_ID_HEADER = 'RowId';
 // Only Utilities.getUuid()-shaped values count as RowIds. Column H may already
 // hold manual notes on the production sheet; such values are ignored (the row
@@ -765,7 +772,7 @@ function getFixedCostsWithCache(source) {
   if (!sheet) return responseJSON([]);
 
   const data = sheet.getDataRange().getValues();
-  if (data.length > 0) data.shift(); // Remove header
+  const hasMonths = hasFixedMonthsColumn(data.length > 0 ? data.shift() : null); // Remove header
 
   const fixedCosts = data.map((row, index) => ({
     id: index,
@@ -773,7 +780,9 @@ function getFixedCostsWithCache(source) {
     name: row[1],
     amount: row[2],
     day: row[3],
-    category: row[4]
+    category: row[4],
+    // [] = every month, [6, 12] = those months, null = unreadable cell (never added)
+    months: getFixedCostRowMonths(row, hasMonths)
   }));
 
   const jsonStr = JSON.stringify(fixedCosts);
@@ -974,7 +983,25 @@ function handleWriteAction(params, source, actor) {
       if (!Number.isInteger(day) || day < 1 || day > 31) return {error: 'Invalid day'};
       const category = readCategoryParam(params.category);
       if (category === null) return {error: 'Invalid category'};
+      const months = parseFixedCostMonths(params.months); // omitted / null / '' / [] = every month
+      if (months === null) return {error: 'Invalid months'};
 
+      const data = sheet.getDataRange().getValues(); // data[0] is the header
+      // The fixed-cost id is fixed_<YYYYMM>_<name>_<source>: two fixed costs with
+      // one name in a source would share it, and only one would ever be added.
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][1]).trim() === name) return {error: 'Duplicate name'};
+      }
+      const header = data.length > 0 ? data[0] : [];
+      const rawHeaderF = header[FIXED_MONTHS_COLUMN - 1];
+      const headerF = rawHeaderF === undefined || rawHeaderF === null ? '' : String(rawHeaderF).trim();
+      if (months.length > 0 && headerF !== '' && !hasFixedMonthsColumn(header)) {
+        return {error: 'Months column in use'};
+      }
+
+      if (months.length > 0 && headerF === '') {
+        sheet.getRange(1, FIXED_MONTHS_COLUMN).setValue(FIXED_MONTHS_HEADER);
+      }
       sheet.appendRow([
         type,
         toSheetText(name),
@@ -982,6 +1009,12 @@ function handleWriteAction(params, source, actor) {
         day,
         toSheetText(category)
       ]);
+      if (months.length > 0) {
+        // Plain text first, so Sheets never reads "6,12" as the number 612
+        const monthsCell = sheet.getRange(sheet.getLastRow(), FIXED_MONTHS_COLUMN);
+        monthsCell.setNumberFormat('@');
+        monthsCell.setValue(months.join(','));
+      }
       result = {success: true};
       shouldClearCache = true;
     }
@@ -1185,10 +1218,57 @@ function parseFixedCostId(id) {
   return null;
 }
 
+// Months of a fixed cost, from the API (`months`: an array of 1-12, or text
+// such as "6,12") or from a column F cell (text "6,12", or a number such as 6
+// typed by hand). Returns the months sorted ascending, [] for every month
+// (undefined, null, '', []), or null when invalid: not an integer 1-12, a
+// duplicate, more than 12 entries, or any other type (a Date, 612, "June").
+function parseFixedCostMonths(value) {
+  if (value === undefined || value === null) return [];
+  let parts;
+  if (Array.isArray(value)) parts = value;
+  else if (typeof value === 'number') parts = [value];
+  else if (typeof value === 'string') parts = value.split(/[,、，\s]+/).filter(part => part !== '');
+  else return null;
+  if (parts.length > 12) return null;
+  const months = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (typeof part === 'string') {
+      if (!/^\d{1,2}$/.test(part.trim())) return null;
+    } else if (typeof part !== 'number') {
+      return null;
+    }
+    const month = Number(part);
+    if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+    if (months.indexOf(month) !== -1) return null;
+    months.push(month);
+  }
+  return months.sort((a, b) => a - b);
+}
+
+// True when the Fixed header row has "Months" in column F
+function hasFixedMonthsColumn(header) {
+  if (!header) return false;
+  const value = header[FIXED_MONTHS_COLUMN - 1];
+  return typeof value === 'string' && value.trim().toLowerCase() === FIXED_MONTHS_HEADER.toLowerCase();
+}
+
+// The months of one Fixed row (see parseFixedCostMonths): [] when the sheet has
+// no Months column, null when the cell cannot be read.
+function getFixedCostRowMonths(row, hasMonthsColumn) {
+  if (!hasMonthsColumn) return [];
+  const value = row[FIXED_MONTHS_COLUMN - 1];
+  if (value === '') return [];
+  return parseFixedCostMonths(value);
+}
+
 // Locates the Fixed sheet row to delete. `data` includes the header at index 0.
 // Returns {index} (data index, always >= 1) or {error}.
-// - New callers send type/name/amount/day (+ optional category): the row at id
-//   is used when it matches, otherwise the first matching row anywhere.
+// - New callers send type/name/amount/day (+ optional category, months): the
+//   row at id is used when it matches, otherwise the first matching row anywhere.
+//   months is compared only when sent (not undefined / null), so a UI that does
+//   not know about months deletes exactly as before.
 // - Legacy callers send only id: a valid, in-range id is trusted as before.
 function findFixedCostRowIndex(data, params) {
   const id = parseFixedCostId(params.id);
@@ -1204,12 +1284,23 @@ function findFixedCostRowIndex(data, params) {
     return {index: id + 1};
   }
 
+  const checkMonths = params.months !== undefined && params.months !== null;
+  const wantedMonths = checkMonths ? parseFixedCostMonths(params.months) : null;
+  if (checkMonths && wantedMonths === null) return {error: 'Invalid months'};
+  const hasMonths = hasFixedMonthsColumn(data[0]);
+  const monthsMatch = row => {
+    if (!checkMonths) return true;
+    const rowMonths = getFixedCostRowMonths(row, hasMonths);
+    return rowMonths !== null && rowMonths.join(',') === wantedMonths.join(',');
+  };
+
   const matches = row =>
     String(row[0]) === String(params.type) &&
     String(row[1]) === String(params.name) &&
     Number(row[2]) === Number(params.amount) &&
     Number(row[3]) === Number(params.day) &&
-    (params.category === undefined || String(row[4]) === String(params.category));
+    (params.category === undefined || String(row[4]) === String(params.category)) &&
+    monthsMatch(row);
 
   if (id !== null && id + 1 < data.length && matches(data[id + 1])) return {index: id + 1};
   for (let i = 1; i < data.length; i++) {
@@ -1310,7 +1401,8 @@ function addDueFixedCosts(source, now) {
   const firstDay = getFixedCostsFirstDay(props.getProperty(doneKey), todayKey);
 
   const fixedData = fixedSheet.getDataRange().getValues();
-  if (fixedData.length > 0) fixedData.shift();
+  const hasMonths = hasFixedMonthsColumn(fixedData.length > 0 ? fixedData.shift() : null);
+  const currentMonth = today.getMonth() + 1;
 
   const existingIds = getExistingMessageIds(dataSheet);
   const log = readImportLog(source);
@@ -1319,15 +1411,25 @@ function addDueFixedCosts(source, now) {
   const seenIds = [];
 
   fixedData.forEach(row => {
-    // 0:Type, 1:Name, 2:Amount, 3:Day, 4:Category
+    // 0:Type, 1:Name, 2:Amount, 3:Day, 4:Category, 5:Months (with the header only)
     const dueDay = getFixedCostDueDay(row[3], today);
     if (dueDay === null || dueDay > currentDay || dueDay < firstDay) return;
+    const months = getFixedCostRowMonths(row, hasMonths);
+    if (months === null) {
+      console.warn(`Fixed cost "${row[1]}" (${source}) skipped: its Months cell is not a list of months 1-12 such as 6,12.`);
+      return;
+    }
+    // A month it is not for: no id at all (not logged), as if the row were absent
+    if (months.length > 0 && months.indexOf(currentMonth) === -1) return;
 
     // Format kept as before (existing rows rely on it); source is always explicit
     const uniqueId = `fixed_${currentMonthStr.replace('/', '')}_${row[1]}_${source}`;
     seenIds.push(uniqueId);
     if (existingIds.has(uniqueId) || log.ids.has(uniqueId)) return;
-    if (newRows.some(r => r[4] === uniqueId)) return; // two fixed costs with one name: once, as before
+    if (newRows.some(r => r[4] === uniqueId)) { // two fixed costs with one name: once, as before
+      console.warn(`Fixed cost "${row[1]}" (${source}): another row has the same name, so only the first was added. Rename one of them.`);
+      return;
+    }
 
     console.log(`Adding: ${row[1]}`);
     const dateStr = `${currentMonthStr}/${String(dueDay).padStart(2, '0')}`;

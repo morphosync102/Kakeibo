@@ -140,6 +140,9 @@ Created by `setupSourceSheets()` / `setupSourceSheets('yuki')` (Yuki_Data alread
 - C: Amount
 - D: Day
 - E: Category
+- F: Months (optional, plain text such as `6,12`; read only when F1 is `Months`; empty = every month).
+  `addFixedCost` writes the F1 header itself when needed. A fixed-cost name must be unique per source
+  (`Duplicate name`), because the id `fixed_<YYYYMM>_<name>_<source>` is derived from it and is kept as is.
 
 ### Data / Yahoo_Data / Yuki_Data columns
 
