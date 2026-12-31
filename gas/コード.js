@@ -998,6 +998,15 @@ function handleWriteAction(params, source, actor) {
       if (months.length > 0 && headerF !== '' && !hasFixedMonthsColumn(header)) {
         return {error: 'Months column in use'};
       }
+      // Claiming column F (writing the header) would make every row with
+      // something in F (e.g. a note) unreadable, so those rows would silently
+      // stop being added: only claim it while F is blank below the header too.
+      if (months.length > 0 && headerF === '') {
+        for (let i = 1; i < data.length; i++) {
+          const cell = data[i][FIXED_MONTHS_COLUMN - 1];
+          if (cell !== undefined && cell !== null && String(cell).trim() !== '') return {error: 'Months column in use'};
+        }
+      }
 
       if (months.length > 0 && headerF === '') {
         sheet.getRange(1, FIXED_MONTHS_COLUMN).setValue(FIXED_MONTHS_HEADER);
@@ -1221,7 +1230,7 @@ function parseFixedCostId(id) {
 // Months of a fixed cost, from the API (`months`: an array of 1-12, or text
 // such as "6,12") or from a column F cell (text "6,12", or a number such as 6
 // typed by hand). Returns the months sorted ascending, [] for every month
-// (undefined, null, '', []), or null when invalid: not an integer 1-12, a
+// (undefined, null, '', [], or all 12 months), or null when invalid: not an integer 1-12, a
 // duplicate, more than 12 entries, or any other type (a Date, 612, "June").
 function parseFixedCostMonths(value) {
   if (value === undefined || value === null) return [];
@@ -1244,6 +1253,7 @@ function parseFixedCostMonths(value) {
     if (months.indexOf(month) !== -1) return null;
     months.push(month);
   }
+  if (months.length === 12) return []; // every month: stored as an empty cell
   return months.sort((a, b) => a - b);
 }
 

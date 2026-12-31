@@ -281,3 +281,55 @@ test('months [] matches a monthly row, including legacy sheets without the Month
   assert.equal(post(gas, { action: 'deleteFixedCost', id: 0, type: 'Expense', name: 'NISA', amount: 30000, day: 1, category: 'その他', months: [] }).success, true);
   assert.equal(sheets.Fixed.rows.length, 1);
 });
+
+// ---------------------------------------------------------------- review follow-ups
+
+test('addFixedCost does not claim column F (no header written) while rows below already use it', () => {
+  const sheetsIn = { Data: [[...DATA_HEADER]], Fixed: [[...FIXED_HEADER], ['Expense', 'Rent', 80000, 1, '住居費', '大家さんに確認']] };
+  const { gas, sheets } = loadGas({ sheets: sheetsIn });
+  assert.deepEqual(post(gas, addHalf({ months: [6, 12] })), { error: 'Months column in use' });
+  assert.equal(sheets.Fixed.rows.length, 2);
+  assert.equal(sheets.Fixed.rows[0][5], undefined, 'F1 is left empty');
+  gas.processFixedCostsForSource('main', new Date(2027, 4, 1));
+  assert.deepEqual(added(sheets).map(r => r[1]), ['Rent'], 'the existing monthly row keeps being added');
+  // Blank F cells below (spaces, empty strings) do not count as in use
+  const blank = loadGas({ sheets: { Fixed: [[...FIXED_HEADER], ['Expense', 'Rent', 1, 1, '住居費', ' '], ['Expense', 'Gas', 1, 1, 'インフラ', '']] } });
+  assert.equal(post(blank.gas, addHalf({ months: [6] })).success, true);
+  assert.equal(blank.sheets.Fixed.rows[0][5], 'Months');
+});
+
+test('all 12 months are normalized to every month (nothing stored in F)', () => {
+  const { gas, sheets } = loadGas({ sheets: legacyFixed() });
+  assert.equal(post(gas, addHalf({ months: [...Array(12)].map((_, i) => 12 - i) })).success, true);
+  assert.deepEqual(sheets.Fixed.rows.at(-1), ['Income', 'NISA取り崩し', 180000, 1, 'その他']);
+  assert.equal(sheets.Fixed.rows[0].length, 5);
+  assert.deepEqual(plainMonths(gas, '1,2,3,4,5,6,7,8,9,10,11,12'), []);
+});
+
+function plainMonths(gas, value) {
+  return JSON.parse(JSON.stringify(gas.parseFixedCostMonths(value)));
+}
+
+test('a day 29-31 fixed cost limited to some months falls on the month end of a short target month', () => {
+  const sheetsIn = { Data: [[...DATA_HEADER]], Fixed: [[...FIXED_HEADER_MONTHS], ['Expense', 'Feb', 1000, 31, 'その他', '2'], ['Expense', 'Jun', 1000, 31, 'その他', '6']] };
+  const { gas, sheets } = loadGas({ sheets: sheetsIn });
+  gas.processFixedCostsForSource('main', new Date(2027, 1, 28)); // 2027-02 has 28 days
+  assert.deepEqual(added(sheets).map(r => [r[0], r[1]]), [['2027/02/28', 'Feb']]);
+  gas.processFixedCostsForSource('main', new Date(2027, 5, 30)); // June ends on the 30th
+  assert.deepEqual(added(sheets).slice(1).map(r => [r[0], r[1]]), [['2027/06/30', 'Jun']]);
+});
+
+test('across the year end: a December-only cost is added in December, not in January; a January-only one in January', () => {
+  const sheetsIn = {
+    Data: [[...DATA_HEADER]],
+    Fixed: [[...FIXED_HEADER_MONTHS], ['Expense', 'NISA引き出し', 180000, 10, 'その他', '6,12'], ['Expense', 'Jan', 1000, 3, 'その他', '1']],
+  };
+  const { gas, sheets } = loadGas({ sheets: sheetsIn });
+  gas.processFixedCostsForSource('main', new Date(2027, 11, 10));
+  gas.processFixedCostsForSource('main', new Date(2027, 11, 31));
+  gas.processFixedCostsForSource('main', new Date(2028, 0, 12)); // catch-up from Jan 1st
+  assert.deepEqual(added(sheets).map(r => [r[0], r[1], r[3]]), [
+    ['2027/12/10', 'NISA引き出し', 'fixed_202712_NISA引き出し_main'],
+    ['2028/01/03', 'Jan', 'fixed_202801_Jan_main'],
+  ]);
+});
