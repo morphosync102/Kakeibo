@@ -13,6 +13,7 @@ import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/categories';
 import { isWriteTimeout, postWrite } from '@/lib/write-queue';
 import { getSource, type SourceId } from '@/lib/sources';
 import { ACCENT_CLASSES, pickMode, type AccentClasses } from '@/lib/theme';
+import { ALL_MONTHS, fixedCostAddErrorMessage, formatFixedCostMonths, hasFixedCostName, toggleFixedCostMonth } from '@/lib/fixed-cost-months';
 
 interface ManageViewProps {
     source: SourceId;
@@ -34,6 +35,8 @@ interface FixedCost {
     amount: number;
     day: number;
     category: string;
+    // [] = every month, null = unreadable sheet value, absent = old GAS (monthly)
+    months?: number[] | null;
 }
 
 export default function ManageView({ source }: ManageViewProps) {
@@ -302,7 +305,8 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
         name: '',
         amount: '',
         day: '27',
-        category: '固定費'
+        category: '固定費',
+        months: [] as number[] // [] = every month
     });
 
     const days = Array.from({ length: 31 }, (_, i) => i + 1);
@@ -345,26 +349,37 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
             toast.error('正しい金額を入力してください'); // GAS refuses it too (Invalid amount)
             return;
         }
+        // The fixed-cost id is derived from the name, so GAS refuses a second
+        // one with the same name (Duplicate name); say so before sending
+        if (hasFixedCostName(fixedCosts, newItem.name)) {
+            toast.error(fixedCostAddErrorMessage('Duplicate name'));
+            return;
+        }
         setIsAdding(true);
         try {
             await postWrite({
                 action: 'addFixedCost',
                 source, // Pass source
-                ...newItem
+                type: newItem.type,
+                name: newItem.name,
+                amount: newItem.amount,
+                day: newItem.day,
+                category: newItem.category,
+                months: newItem.months
             });
             setShowForm(false);
-            setNewItem({ ...newItem, name: '', amount: '' });
+            setNewItem({ ...newItem, name: '', amount: '', months: [] });
             toast.success('定期設定を追加しました');
             fetchFixedCosts(true); // Refresh list
         } catch (e) {
             if (isWriteTimeout(e)) {
                 // May have been added: close the form so it is not resent, and show the list
                 setShowForm(false);
-                setNewItem({ ...newItem, name: '', amount: '' });
+                setNewItem({ ...newItem, name: '', amount: '', months: [] });
                 toast.warning('通信がタイムアウトしました。反映されている可能性があります。一覧で確認してください');
                 fetchFixedCosts(true);
             } else {
-                toast.error('追加に失敗しました');
+                toast.error(fixedCostAddErrorMessage(e instanceof Error ? e.message : ''));
             }
         } finally {
             setIsAdding(false);
@@ -392,6 +407,8 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
             amount: item.amount,
             day: item.day,
             category: item.category,
+            // Matched by GAS only when sent; an unreadable value (null) is left out
+            months: Array.isArray(item.months) ? item.months : undefined,
             source // Pass source
         })
             .catch(e => {
@@ -411,8 +428,8 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
     return (
         <div className="space-y-6">
             <div className="bg-blue-50 p-4 rounded-xl text-blue-800 text-xs leading-relaxed">
-                ここに登録した項目は、毎月指定した日に<strong>自動で家計簿に追加</strong>されます。<br />
-                <span className="opacity-70">※家賃やサブスク、毎月の給料などに便利です。</span>
+                ここに登録した項目は、毎月(または選んだ月だけ)指定した日に<strong>自動で家計簿に追加</strong>されます。<br />
+                <span className="opacity-70">※家賃やサブスク、毎月の給料、半年ごとの積立の取り崩しなどに便利です。</span>
             </div>
 
             {/* List */}
@@ -441,7 +458,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
                                 <div className={clsx("w-1 h-8 rounded-full", item.type === 'Income' ? "bg-emerald-400" : accent.expenseBar)}></div>
                                 <div>
                                     <div className={clsx("font-bold text-sm", textColor)}>{item.name}</div>
-                                    <div className="text-xs text-gray-400">毎月 {item.day}日 / {item.category}</div>
+                                    <div className={clsx("text-xs", item.months === null ? "text-red-500" : "text-gray-400")}>{formatFixedCostMonths(item.months)} {item.day}日 / {item.category}</div>
                                 </div>
                             </div>
                             <div className="flex items-center gap-3">
@@ -514,7 +531,7 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
                                     onChange={(e) => setNewItem({ ...newItem, day: e.target.value })}
                                     className={clsx("w-full border rounded-lg p-2 text-sm outline-none", isDarkMode ? "bg-slate-800 border-slate-700 text-white" : "bg-gray-50 border-gray-200")}
                                 >
-                                    {days.map(d => <option key={d} value={d}>毎月 {d}日</option>)}
+                                    {days.map(d => <option key={d} value={d}>{d}日</option>)}
                                 </select>
                             </div>
                             <div className="flex-[2]">
@@ -531,6 +548,37 @@ function FixedCostSection({ categories, source, isDarkMode, accent }: { categori
                                 </select>
                             </div>
                         </div>
+
+                        <fieldset>
+                            <legend className="text-[10px] text-gray-400 ml-1">対象の月(選ばなければ毎月)</legend>
+                            <div className="grid grid-cols-6 gap-1.5 mt-1">
+                                {ALL_MONTHS.map(m => (
+                                    <button
+                                        key={m}
+                                        type="button"
+                                        aria-pressed={newItem.months.includes(m)}
+                                        aria-label={`${m}月`}
+                                        onClick={() => setNewItem({ ...newItem, months: toggleFixedCostMonth(newItem.months, m) })}
+                                        className={clsx(
+                                            "min-h-11 rounded-lg border text-sm font-bold transition-colors",
+                                            newItem.months.includes(m)
+                                                ? clsx("text-white border-transparent", accent.solidButton)
+                                                : (isDarkMode ? "bg-slate-800 border-slate-700 text-gray-300" : "bg-gray-50 border-gray-200 text-gray-600")
+                                        )}
+                                    >
+                                        {m}月
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="flex justify-between items-center mt-1.5 text-xs text-gray-400">
+                                <span>{formatFixedCostMonths(newItem.months)}</span>
+                                {newItem.months.length > 0 && (
+                                    <button type="button" onClick={() => setNewItem({ ...newItem, months: [] })} className="min-h-11 px-2 font-bold">
+                                        毎月に戻す
+                                    </button>
+                                )}
+                            </div>
+                        </fieldset>
 
                         <input
                             type="text"
